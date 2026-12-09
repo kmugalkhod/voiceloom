@@ -73,10 +73,11 @@ python -m voiceloom.devserver                               # API + worker with 
 ```
 
 Demo data for every state the design shows (done, generating, partial, failed, cancelled and queued narrations;
-ready, preparing and failed cloned voices): `.venv/bin/python scripts/seed.py http://127.0.0.1:7860`. It writes into
-`VOICELOOM_DATA` (use a scratch folder, not your real one), the URL is only a health check, and it is safe to run
-again. With a fake-engine worker and `VOICELOOM_FAKE_DELAY_S=2`, the in-progress items stay visibly in progress. The
-board's `commands.seed` setting in `sdlc.yaml` is `.venv/bin/python scripts/seed.py {url}`.
+ready, preparing and failed cloned voices): `.venv/bin/python scripts/seed.py http://127.0.0.1:7860 --data data`.
+It writes into `--data` (else `VOICELOOM_DATA`, else the repo's `./data`, which the dev server serves), never into
+your real library unless you pass `--i-really-mean-the-user-library`. The URL is only a health check, and it is safe
+to run again. With a fake-engine worker and `VOICELOOM_FAKE_DELAY_S=2`, the in-progress items stay visibly in
+progress. The board's `commands.seed` setting in `sdlc.yaml` is `.venv/bin/python scripts/seed.py {url} --data data`.
 
 Running on Linux with an NVIDIA GPU: see [docs/gpu-hosting.md](docs/gpu-hosting.md) and the `Dockerfile`.
 

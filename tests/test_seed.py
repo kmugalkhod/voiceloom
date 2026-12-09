@@ -70,3 +70,37 @@ def test_seed_without_a_running_api_still_seeds(settings, store, capsys):
     seed.main(["http://127.0.0.1:9", "--data", str(settings.data), "--no-jobs"])
     assert "not reachable" in capsys.readouterr().out
     assert _status_by_title(store)["Skerryvore – episode 1"] == "done"
+
+
+def test_seed_refuses_the_user_library(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    from voiceloom.config import user_library
+
+    seed = _load_seed()
+    fake_home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(fake_home))  # Path.home(): the "library" is a temp folder in this test
+    library = user_library()
+    assert str(library).startswith(str(fake_home))
+    for argv, env in ((["--data", str(library)], None), ([], str(library))):
+        if env:
+            monkeypatch.setenv("VOICELOOM_DATA", env)
+        with pytest.raises(SystemExit) as exc:
+            seed.main(argv)
+        assert exc.value.code == 2
+        assert "refusing to write demo data into your real Voiceloom library" in capsys.readouterr().err
+    assert not (library / "voiceloom.db").exists()
+
+    seed.main(["--data", str(library), "--no-jobs", "--i-really-mean-the-user-library"])
+    assert (library / "voiceloom.db").exists()
+
+
+def test_seed_default_is_the_devserver_data_dir(monkeypatch):
+    from voiceloom.config import dev_data_dir, is_user_library
+
+    seed = _load_seed()
+    monkeypatch.delenv("VOICELOOM_DATA", raising=False)
+    assert seed.resolve_data(None) == dev_data_dir() == ROOT / "data"
+    assert not is_user_library(seed.resolve_data(None))
+    assert seed.resolve_data(None, {"VOICELOOM_DATA": "/tmp/x"}) == Path("/tmp/x")
+    assert seed.resolve_data(Path("d"), {"VOICELOOM_DATA": "/tmp/x"}) == Path("d")

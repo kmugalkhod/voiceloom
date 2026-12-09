@@ -4,7 +4,10 @@ have something to show.
 
 Usage:  .venv/bin/python scripts/seed.py [URL] [--data DIR] [--no-jobs]
 
-Writes straight into the store, blob folder and queue under VOICELOOM_DATA (or --data), with synthetic WAV
+Writes straight into the store, blob folder and queue of a data folder: --data, else VOICELOOM_DATA, else the
+repo's ./data (voiceloom.config.dev_data_dir(), the folder the devserver serves). It refuses to write into the
+user's real library (~/Library/Application Support/Voiceloom) unless --i-really-mean-the-user-library is
+given. Audio is synthetic WAV
 audio, because the generations and voices REST APIs are not on every branch yet (plan.md Deviations). URL
 (for example http://127.0.0.1:7860) is only used for an optional health check. Run it again any time: it
 replaces its own rows and leaves everything else alone.
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -31,7 +35,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from voiceloom.audio.io import wav_bytes  # noqa: E402
-from voiceloom.config import Settings, data_dir  # noqa: E402
+from voiceloom.config import Settings, data_dir, dev_data_dir, is_user_library  # noqa: E402
 from voiceloom.queue import PRIORITY_VOICE  # noqa: E402
 
 SR = 24000
@@ -231,18 +235,42 @@ def health(url: str, http: Any = None) -> str:
         return f"not reachable ({type(exc).__name__}); seeded the data folder anyway"
 
 
+def resolve_data(cli: Path | None, environ: dict[str, str] | None = None) -> Path:
+    """--data, else VOICELOOM_DATA, else the devserver's repo-local folder; never Settings()' user default."""
+    env = os.environ if environ is None else environ
+    if cli is not None:
+        return cli
+    if env.get("VOICELOOM_DATA"):
+        return Path(env["VOICELOOM_DATA"])
+    return dev_data_dir()
+
+
 def main(argv: list[str] | None = None, *, http: Any = None) -> dict[str, Any]:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("url", nargs="?", help="running Voiceloom, e.g. http://127.0.0.1:7860 (health check only)")
-    parser.add_argument("--data", type=Path, help="data folder (default: VOICELOOM_DATA)")
+    parser.add_argument("--data", type=Path, help="data folder (default: VOICELOOM_DATA, else the repo's ./data)")
     parser.add_argument("--no-jobs", action="store_true", help="don't enqueue jobs for in-progress items")
+    parser.add_argument(
+        "--i-really-mean-the-user-library",
+        action="store_true",
+        dest="user_library",
+        help="allow seeding ~/Library/Application Support/Voiceloom (your real narrations and voices)",
+    )
     args = parser.parse_args(argv)
+    data = resolve_data(args.data)
+    if is_user_library(data) and not args.user_library:
+        parser.exit(
+            2,
+            f"seed.py: refusing to write demo data into your real Voiceloom library ({data}).\n"
+            "Pass --data DIR (for the devserver: --data data) or set VOICELOOM_DATA, or add "
+            "--i-really-mean-the-user-library if that is what you want.\n",
+        )
 
     from voiceloom.queue.sqlite import SqliteJobQueue
     from voiceloom.store.blobs import LocalBlobStore
     from voiceloom.store.sqlite import SqliteMetadataStore
 
-    settings = Settings(data=args.data) if args.data else Settings()
+    settings = Settings(data=data)
     data_dir(settings)
     store = SqliteMetadataStore(settings.db_path)
     try:

@@ -16,6 +16,24 @@ def _default_data() -> Path:
     return Path.home() / "Library" / "Application Support" / "Voiceloom"
 
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def user_library() -> Path:
+    """The user's real data folder (the VOICELOOM_DATA default that start.sh uses)."""
+    return _default_data()
+
+
+def dev_data_dir() -> Path:
+    """The repo-local data folder (`./data`, gitignored) that dev and QA tools use instead of the user's library:
+    the devserver serves it and scripts/seed.py fills it, so both must take it from here."""
+    return REPO_ROOT / "data"
+
+
+def is_user_library(path: Path) -> bool:
+    return path.expanduser().resolve() == user_library().expanduser().resolve()
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="VOICELOOM_", extra="ignore")
 
