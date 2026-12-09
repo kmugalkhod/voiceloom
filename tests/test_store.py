@@ -110,10 +110,7 @@ def test_delete_generation_cascades(store):
     assert set(blobs) == {f"segments/{gen['id']}/a-1.wav", f"exports/{gen['id']}/narration.wav"}
     assert store.get_generation(gen["id"]) is None
     for table in ("segments", "exports", "events"):
-        assert (
-            store.fetch_one(f"SELECT COUNT(*) AS n FROM {table} WHERE generation_id = ?", (gen["id"],))["n"]
-            == 0
-        )
+        assert store.fetch_one(f"SELECT COUNT(*) AS n FROM {table} WHERE generation_id = ?", (gen["id"],))["n"] == 0
     assert store.get_generation(keep["id"]) is not None and store.events_after(keep["id"])
 
 
@@ -161,9 +158,7 @@ def test_exports_upsert(store):
 
 def test_heartbeat_row(store):
     assert store.worker_status() is None
-    store.write_heartbeat(
-        worker_id="w1", pid=1, state="idle", loaded_engine=None, current_job_id=None, rss_mb=50.0
-    )
+    store.write_heartbeat(worker_id="w1", pid=1, state="idle", loaded_engine=None, current_job_id=None, rss_mb=50.0)
     store.write_heartbeat(worker_id="w1", pid=1, state="generating", loaded_engine="fake", current_job_id="j")
     row = store.worker_status()
     assert row["state"] == "generating" and row["loaded_engine"] == "fake" and row["last_seen"]

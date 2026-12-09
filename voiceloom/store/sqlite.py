@@ -131,9 +131,7 @@ class SqliteMetadataStore:
         row.update(fields)
         cols = ", ".join(row)
         with self.transaction() as tx:
-            tx.execute(
-                f"INSERT INTO voices ({cols}) VALUES ({', '.join('?' * len(row))})", tuple(row.values())
-            )
+            tx.execute(f"INSERT INTO voices ({cols}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
         return self.get_voice(row["id"])  # type: ignore[return-value]
 
     def get_voice(self, voice_id: str) -> Row | None:
@@ -236,9 +234,7 @@ class SqliteMetadataStore:
                 )
         return self.get_generation(generation_id)
 
-    def list_generations(
-        self, *, q: str | None = None, page: int = 1, per_page: int = PAGE_SIZE
-    ) -> dict[str, Any]:
+    def list_generations(self, *, q: str | None = None, page: int = 1, per_page: int = PAGE_SIZE) -> dict[str, Any]:
         """Newest first, `per_page` per page, `q` matches title or text (LIKE)."""
         page = max(1, int(page))
         where, params = "", []
@@ -267,8 +263,7 @@ class SqliteMetadataStore:
                 )
             ]
             blobs += [
-                r["blob"]
-                for r in self.fetch_all("SELECT blob FROM exports WHERE generation_id = ?", (generation_id,))
+                r["blob"] for r in self.fetch_all("SELECT blob FROM exports WHERE generation_id = ?", (generation_id,))
             ]
             tx.execute("DELETE FROM events WHERE generation_id = ?", (generation_id,))
             tx.execute("DELETE FROM jobs WHERE generation_id = ? AND status = 'queued'", (generation_id,))
@@ -280,9 +275,7 @@ class SqliteMetadataStore:
         return self.fetch_one("SELECT * FROM segments WHERE id = ?", (segment_id,))
 
     def list_segments(self, generation_id: str) -> list[Row]:
-        return self.fetch_all(
-            "SELECT * FROM segments WHERE generation_id = ? ORDER BY idx, id", (generation_id,)
-        )
+        return self.fetch_all("SELECT * FROM segments WHERE generation_id = ? ORDER BY idx, id", (generation_id,))
 
     def segment_counts(self, generation_id: str) -> dict[str, int]:
         rows = self.fetch_all(
@@ -392,9 +385,7 @@ class SqliteMetadataStore:
         return self.get_export(generation_id, fmt)  # type: ignore[return-value]
 
     def get_export(self, generation_id: str, fmt: str) -> Row | None:
-        return self.fetch_one(
-            "SELECT * FROM exports WHERE generation_id = ? AND format = ?", (generation_id, fmt)
-        )
+        return self.fetch_one("SELECT * FROM exports WHERE generation_id = ? AND format = ?", (generation_id, fmt))
 
     def list_exports(self, generation_id: str) -> list[Row]:
         return self.fetch_all("SELECT * FROM exports WHERE generation_id = ?", (generation_id,))

@@ -82,9 +82,7 @@ def test_foreign_origin_get_not_blocked(stub_client):
 
 
 def test_non_json_body_415(stub_client):
-    r = stub_client.post(
-        "/api/_echo", content=b"a=1", headers={"Content-Type": "application/x-www-form-urlencoded"}
-    )
+    r = stub_client.post("/api/_echo", content=b"a=1", headers={"Content-Type": "application/x-www-form-urlencoded"})
     assert r.status_code == 415
     err = r.json()["error"]
     assert err["code"] == "unsupported_media_type"
@@ -119,9 +117,7 @@ def test_validation_error_shape(stub_client):
 
 def test_health_worker_offline_when_stale(settings):
     stale = (datetime.now(UTC) - timedelta(seconds=60)).isoformat()
-    c = make_client(
-        settings, worker={"last_seen": stale, "state": "idle", "loaded_engine": "kokoro"}, depth=3
-    )
+    c = make_client(settings, worker={"last_seen": stale, "state": "idle", "loaded_engine": "kokoro"}, depth=3)
     body = c.get("/api/health").json()
     assert body["api"] == "ok"
     assert body["worker"]["alive"] is False
