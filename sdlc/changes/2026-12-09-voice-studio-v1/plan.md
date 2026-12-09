@@ -102,7 +102,9 @@ All new.
   - `phonemizer-fork>=3.3`
   - `espeakng-loader>=0.2`
   - `en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl`
-- **`dev` extra:** `pytest>=8.4,<9`, `pytest-timeout>=2.3`, `ruff>=0.14,<0.15`.
+- **`dev` extra:** `pytest>=8.4,<9`, `pytest-timeout>=2.3`, `ruff>=0.14,<0.15`, `playwright>=1.56,<2` (browser QA and
+  the design-fidelity check; approved by the human on F-6: A. It uses the Chromium already cached in
+  `~/Library/Caches/ms-playwright`; verify never downloads browsers).
 - **`frontend/package.json`:**
   - dependencies: `react@^19.2`, `react-dom@^19.2`, `react-router-dom@^7.9`
   - devDependencies: `vite@^7.2`, `@vitejs/plugin-react@^5.1`, `typescript@~5.9`, `vitest@^4`, `jsdom@^27`,
@@ -278,3 +280,17 @@ streams once step 1 is in.
   `generation` payload's `total` counts the segments in the snapshot that follows it, and the client uses it to
   drop segments missing from a completed snapshot. The history list response is `{items, page, page_size, total}`.
   The client closes the stream itself on a terminal status and reopens it after an edit (`resume()`).
+- 2026-12-10 — Shell (T-4, T-5): extra frontend files beyond the task lists: `src/styles/app.css` (the mockup's
+  app CSS lifted verbatim, with its `@container app` rule turned into `@media (max-width: 640px)` as the design
+  notes ask), `src/components/Icon.tsx` (the mockup's icon sprite lives in `index.html`), and
+  `src/api/useHealth.ts` (one `/api/health` poll every 5 s shared by the sidebar dot, the mobile dot and the
+  WorkerBanner). ConfirmDialog renders into `<body>` with its scrim and dialog fixed to the viewport. Fonts load
+  from Google Fonts as in the mockup; offline, the system fallbacks apply.
+- 2026-12-10 — Dev server (T-28): `voiceloom/devserver.py` runs the API in-process with uvicorn (no
+  `voiceloom.api.__main__` yet) and starts `python -m voiceloom.worker` as a child once that module exists. Its
+  data defaults to the repo's gitignored `data/`. Until `store/sqlite.py`, `store/blobs.py` and `queue/sqlite.py`
+  exist it uses placeholder backends (no heartbeat, empty queue), so health truthfully reports the worker
+  offline. The placeholders are dropped automatically as those modules land. Test: `tests/test_devserver.py`.
+  T-30: before the app starts it builds `frontend/dist` (`npm --prefix frontend run build`) when the build is
+  missing or older than `frontend/index.html` or `frontend/src`; a failed build stops the start;
+  `VOICELOOM_DEV_SKIP_BUILD=1` skips it.
