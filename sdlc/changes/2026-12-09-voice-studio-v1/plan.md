@@ -295,3 +295,9 @@ streams once step 1 is in.
     segment is `status: "deleted"`, and history returns `{items, page, page_size, total}`. `events` rows have no
     FK, so `delete_generation` deletes them explicitly.
   - ruff `line-length` is 120 (was 110), so the SQL strings stay on one line.
+- 2026-12-10 — Voices API (T-8, dev-2): the preview is `GET /api/voices/{id}/preview` as in the spec table (the
+  task text said POST): the cached WAV, or 202 `{"status": "pending"}` after enqueueing `preview_voice` once
+  (no second job while one is queued or running for the same blob key). A clone that is not `ready` gets 409
+  `voice_not_ready`; an unknown stock id gets 404. Missing consent is 422 `consent_required`. The 413 cap is
+  `VOICELOOM_MAX_UPLOAD_MB` plus 64 KB for the form fields, checked on `Content-Length` and again while the body
+  streams in. Deleting a voice also cancels its queued `prepare_voice`/`preview_voice` jobs.
