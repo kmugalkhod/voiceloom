@@ -288,13 +288,16 @@ streams once step 1 is in.
     `VOICELOOM_FAKE_DELAY_S` and `VOICELOOM_FAKE_FAIL_ON_TEXT`, so QA can slow the fake engine or make it fail.
     With `VOICELOOM_ENGINES=fake`, the worker runs every job, ASR included, on the fake engine.
   - Voice ids: a ULID is a cloned voice (`voices` row). Anything else is a stock voice id for the job's `engine`
-    (or `VOICELOOM_STOCK_ENGINE`), and `engine:voice` is also accepted. With a user-typed transcript,
-    `prepare_voice` uses the whole normalised sample as the reference; without one it transcribes and picks the
-    window.
+    (or `VOICELOOM_STOCK_ENGINE`), and `engine:voice` is also accepted. `prepare_voice` always transcribes
+    and picks a short reference window (superseded by T-29 below).
   - The event contract follows the frontend: `segment` events carry `text` on insert or text edit, a deleted
     segment is `status: "deleted"`, and history returns `{items, page, page_size, total}`. `events` rows have no
     FK, so `delete_generation` deletes them explicitly.
   - ruff `line-length` is 120 (was 110), so the SQL strings stay on one line.
+- 2026-12-10 — T-29 (dev-1): `prepare_voice` always transcribes the sample with Whisper and cuts a reference window of
+  about `VOICELOOM_CLONE_REF_S` (at most +1 s), even when the user typed a transcript. `ref_text` comes from the Whisper
+  segments inside the window; the typed transcript is kept only as the voice's `transcript` metadata. Why: Qwen3-TTS
+  reads the whole reference before every sentence, so a 90 s reference would break the NFR-3 clone RTF target.
 - 2026-12-10 — Voices API (T-8, dev-2): the preview is `GET /api/voices/{id}/preview` as in the spec table (the
   task text said POST): the cached WAV, or 202 `{"status": "pending"}` after enqueueing `preview_voice` once
   (no second job while one is queued or running for the same blob key). A clone that is not `ready` gets 409
@@ -314,3 +317,6 @@ streams once step 1 is in.
   - Editing, regenerating or inserting into a `cancelled` generation resumes it: the status goes back to
     `queued`, and the segments the cancel left queued get their jobs back (priority 30), so it can finish.
   - Edit, regenerate, insert and delete each delete the generation's `exports` rows and their blobs.
+- 2026-12-10 — Repo (dev-1, lead): `.gitattributes` sets `sdlc/changes/*/plan.md merge=union`, so parallel task
+  branches that each append a Deviations entry merge without conflicts (git keeps both sides' lines). Check the
+  merged plan.md for line order after a merge; union does not resolve edits to the same line.
