@@ -296,3 +296,10 @@ streams once step 1 is in.
     FK, so `delete_generation` deletes them explicitly.
   - ruff `line-length` is 120 (was 110), so the SQL strings stay on one line.
 - T-27: devserver lives in T-28 (T-4 branch); start.sh uses voiceloom.api + voiceloom.worker directly
+- 2026-12-10 — T-32 (dev-1): `scripts/seed.py` writes the demo data straight into the store, blob folder and queue under
+  `VOICELOOM_DATA` (synthetic WAV audio) instead of through the REST API, because the generations (T-16) and voices (T-8)
+  APIs were not on the integration branch yet. Its `{url}` argument is kept for compatibility and only used for an
+  optional `/api/health` check. It is repeatable (replaces its own rows by title/name). For the board, the human sets
+  `commands.seed` in sdlc.yaml (F-9) to: `.venv/bin/python scripts/seed.py {url}` — run it with the same
+  `VOICELOOM_DATA` as `commands.start`, whose worker should use `VOICELOOM_ENGINES=fake` and e.g. `VOICELOOM_FAKE_DELAY_S=2`
+  so the generating narration and the preparing voice stay visibly in progress.

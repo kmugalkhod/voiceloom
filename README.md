@@ -72,6 +72,12 @@ uv venv --allow-existing -p 3.12 .venv && uv pip install -p .venv -e ".[dev,engi
 python -m voiceloom.devserver                               # API + worker with the fake engine
 ```
 
+Demo data for every state the design shows (done, generating, partial, failed, cancelled and queued narrations;
+ready, preparing and failed cloned voices): `.venv/bin/python scripts/seed.py http://127.0.0.1:7860`. It writes into
+`VOICELOOM_DATA` (use a scratch folder, not your real one), the URL is only a health check, and it is safe to run
+again. With a fake-engine worker and `VOICELOOM_FAKE_DELAY_S=2`, the in-progress items stay visibly in progress. The
+board's `commands.seed` setting in `sdlc.yaml` is `.venv/bin/python scripts/seed.py {url}`.
+
 Running on Linux with an NVIDIA GPU: see [docs/gpu-hosting.md](docs/gpu-hosting.md) and the `Dockerfile`.
 
 ## Licences
