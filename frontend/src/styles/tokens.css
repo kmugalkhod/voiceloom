@@ -1,0 +1,76 @@
+/* Voiceloom design tokens: copied verbatim from design/mockup.html :root and [data-theme="light"] (DESIGN.md). */
+:root{
+  color-scheme:dark;
+  --bg:oklch(15.5% 0.008 265);
+  --surface:oklch(19% 0.009 265);
+  --surface-2:oklch(22.5% 0.011 265);
+  --surface-3:oklch(26.5% 0.013 265);
+  --hover:oklch(24.5% 0.012 265);
+  --border:oklch(29% 0.012 265);
+  --border-strong:oklch(37% 0.014 265);
+  --text:oklch(96.5% 0.004 265);
+  --text-2:oklch(78% 0.01 265);
+  --text-3:oklch(66% 0.012 265);
+  --text-4:oklch(48% 0.012 265);
+  --accent:oklch(72% 0.165 40);
+  --accent-hover:oklch(77% 0.15 42);
+  --accent-press:oklch(66% 0.17 38);
+  --accent-ink:oklch(19% 0.04 35);
+  --accent-soft:oklch(72% 0.165 40 / .14);
+  --accent-line:oklch(72% 0.165 40 / .5);
+  --run:oklch(74% 0.12 250);   --run-soft:oklch(74% 0.12 250 / .14);
+  --ok:oklch(77% 0.13 158);    --ok-soft:oklch(77% 0.13 158 / .13);
+  --fail:oklch(70% 0.17 22);   --fail-soft:oklch(70% 0.17 22 / .14);
+  --warn:oklch(82% 0.13 85);   --warn-soft:oklch(82% 0.13 85 / .13);
+  --focus:oklch(80% 0.12 45);
+  --scrim:oklch(8% 0.01 265 / .62);
+  --logo-bg:oklch(96.5% 0.004 265); --logo-fg:oklch(15.5% 0.008 265);
+  --orb-l1:82%; --orb-l2:52%;
+
+  --font-ui:"Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-data:"Red Hat Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --fs-xs:12px; --fs-s:13px; --fs-m:14px; --fs-l:16px; --fs-xl:20px; --fs-2xl:28px; --fs-script:17px;
+  --lh-tight:1.2; --lh-ui:1.45; --lh-read:1.65;
+
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:64px;
+  --r1:4px; --r2:8px; --r3:12px; --r4:16px; --r-pill:999px;
+  --shadow-1:0 1px 2px oklch(0% 0 0 / .3);
+  --shadow-pop:0 16px 40px -12px oklch(0% 0 0 / .55), 0 2px 8px -2px oklch(0% 0 0 / .35);
+  --shadow-dialog:0 32px 80px -20px oklch(0% 0 0 / .7), 0 4px 16px -4px oklch(0% 0 0 / .4);
+  --shadow-bar:0 -12px 32px -16px oklch(0% 0 0 / .6);
+  --ring:0 0 0 2px var(--bg), 0 0 0 4px var(--focus);
+  --ease-out:cubic-bezier(.16,1,.3,1);
+  --t-fast:140ms; --t-med:240ms;
+  --sidebar-w:240px;
+}
+[data-theme="light"]{
+  color-scheme:light;
+  --bg:oklch(98.6% 0.002 265);
+  --surface:oklch(100% 0 0);
+  --surface-2:oklch(97% 0.003 265);
+  --surface-3:oklch(94.5% 0.005 265);
+  --hover:oklch(96% 0.004 265);
+  --border:oklch(91.5% 0.005 265);
+  --border-strong:oklch(84% 0.008 265);
+  --text:oklch(20% 0.01 265);
+  --text-2:oklch(40% 0.012 265);
+  --text-3:oklch(50% 0.012 265);
+  --text-4:oklch(70% 0.01 265);
+  --accent:oklch(60% 0.19 38);
+  --accent-hover:oklch(55% 0.19 36);
+  --accent-press:oklch(50% 0.18 35);
+  --accent-ink:oklch(99% 0.005 40);
+  --accent-soft:oklch(60% 0.19 38 / .10);
+  --accent-line:oklch(60% 0.19 38 / .55);
+  --run:oklch(50% 0.16 255);   --run-soft:oklch(50% 0.16 255 / .09);
+  --ok:oklch(48% 0.12 158);    --ok-soft:oklch(48% 0.12 158 / .10);
+  --fail:oklch(52% 0.19 25);   --fail-soft:oklch(52% 0.19 25 / .09);
+  --warn:oklch(52% 0.12 70);   --warn-soft:oklch(70% 0.14 80 / .16);
+  --focus:oklch(60% 0.19 38);
+  --scrim:oklch(20% 0.01 265 / .35);
+  --logo-bg:oklch(20% 0.01 265); --logo-fg:oklch(100% 0 0);
+  --shadow-1:0 1px 2px oklch(20% 0.01 265 / .06);
+  --shadow-pop:0 16px 40px -12px oklch(20% 0.02 265 / .22), 0 2px 8px -2px oklch(20% 0.02 265 / .08);
+  --shadow-dialog:0 32px 80px -20px oklch(20% 0.02 265 / .35), 0 4px 16px -4px oklch(20% 0.02 265 / .1);
+  --shadow-bar:0 -12px 32px -18px oklch(20% 0.02 265 / .25);
+}
