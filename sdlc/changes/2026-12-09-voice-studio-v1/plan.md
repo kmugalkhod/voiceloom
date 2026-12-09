@@ -301,3 +301,4 @@ streams once step 1 is in.
   `voice_not_ready`; an unknown stock id gets 404. Missing consent is 422 `consent_required`. The 413 cap is
   `VOICELOOM_MAX_UPLOAD_MB` plus 64 KB for the form fields, checked on `Content-Length` and again while the body
   streams in. Deleting a voice also cancels its queued `prepare_voice`/`preview_voice` jobs.
+- T-27: devserver lives in T-28 (T-4 branch); start.sh uses voiceloom.api + voiceloom.worker directly
