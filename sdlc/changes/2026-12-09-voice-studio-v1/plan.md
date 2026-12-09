@@ -295,6 +295,12 @@ streams once step 1 is in.
     segment is `status: "deleted"`, and history returns `{items, page, page_size, total}`. `events` rows have no
     FK, so `delete_generation` deletes them explicitly.
   - ruff `line-length` is 120 (was 110), so the SQL strings stay on one line.
+- 2026-12-10 — Voices API (T-8, dev-2): the preview is `GET /api/voices/{id}/preview` as in the spec table (the
+  task text said POST): the cached WAV, or 202 `{"status": "pending"}` after enqueueing `preview_voice` once
+  (no second job while one is queued or running for the same blob key). A clone that is not `ready` gets 409
+  `voice_not_ready`; an unknown stock id gets 404. Missing consent is 422 `consent_required`. The 413 cap is
+  `VOICELOOM_MAX_UPLOAD_MB` plus 64 KB for the form fields, checked on `Content-Length` and again while the body
+  streams in. Deleting a voice also cancels its queued `prepare_voice`/`preview_voice` jobs.
 - T-27: devserver lives in T-28 (T-4 branch); start.sh uses voiceloom.api + voiceloom.worker directly
 - 2026-12-10 — T-32 (dev-1): `scripts/seed.py` writes the demo data straight into the store, blob folder and queue under
   `VOICELOOM_DATA` (synthetic WAV audio) instead of through the REST API, because the generations (T-16) and voices (T-8)
@@ -303,3 +309,15 @@ streams once step 1 is in.
   `commands.seed` in sdlc.yaml (F-9) to: `.venv/bin/python scripts/seed.py {url}` — run it with the same
   `VOICELOOM_DATA` as `commands.start`, whose worker should use `VOICELOOM_ENGINES=fake` and e.g. `VOICELOOM_FAKE_DELAY_S=2`
   so the generating narration and the preparing voice stay visibly in progress.
+- 2026-12-10 — Generations and segments API (T-16, T-17, dev-2):
+  - Segments are addressed by id, as in the spec table. `idx` stays the REAL ordering rank (the same value the
+    SSE events carry, so the UI can sort REST and SSE data together); REST responses add `position`, the 1-based
+    place in the list, which is always contiguous after an insert or delete. "Insert after an index" is
+    `after_id`, and an unknown segment (or one from another generation) gets 404.
+  - Generation responses add `voice_name`, `voice_deleted` (FR-5: history shows a deleted voice),
+    `segment_count` and `total_duration_s`; list rows carry no `segments`.
+  - Error codes: `script_too_long`, `empty_script`, `unknown_voice`, `voice_not_ready` (all 422),
+    `segment_too_long` (422) and `not_cancellable` (409 when cancelling a finished generation).
+  - Editing, regenerating or inserting into a `cancelled` generation resumes it: the status goes back to
+    `queued`, and the segments the cancel left queued get their jobs back (priority 30), so it can finish.
+  - Edit, regenerate, insert and delete each delete the generation's `exports` rows and their blobs.
