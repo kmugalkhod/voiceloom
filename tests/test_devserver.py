@@ -66,8 +66,9 @@ def test_api_and_worker_modules_serve_health_with_the_worker_alive(tmp_path):
         "VOICELOOM_CLONE_ENGINE": "fake",
     }
     procs = [
-        subprocess.Popen([sys.executable, "-m", mod], env=env, cwd=ROOT,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(
+            [sys.executable, "-m", mod], env=env, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
         for mod in ("voiceloom.api", "voiceloom.worker")
     ]
     try:
