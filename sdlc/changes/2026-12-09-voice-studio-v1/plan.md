@@ -102,7 +102,9 @@ All new.
   - `phonemizer-fork>=3.3`
   - `espeakng-loader>=0.2`
   - `en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl`
-- **`dev` extra:** `pytest>=8.4,<9`, `pytest-timeout>=2.3`, `ruff>=0.14,<0.15`.
+- **`dev` extra:** `pytest>=8.4,<9`, `pytest-timeout>=2.3`, `ruff>=0.14,<0.15`, `playwright>=1.56,<2` (browser QA and
+  the design-fidelity check; approved by the human on F-6: A. It uses the Chromium already cached in
+  `~/Library/Caches/ms-playwright`; verify never downloads browsers).
 - **`frontend/package.json`:**
   - dependencies: `react@^19.2`, `react-dom@^19.2`, `react-router-dom@^7.9`
   - devDependencies: `vite@^7.2`, `@vitejs/plugin-react@^5.1`, `typescript@~5.9`, `vitest@^4`, `jsdom@^27`,
