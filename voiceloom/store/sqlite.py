@@ -194,7 +194,7 @@ class SqliteMetadataStore:
         )
         seg = self.get_segment(seg_id)
         assert seg is not None
-        events.append_event(tx, gen_id, "segment", events.segment_payload(seg))
+        events.append_event(tx, gen_id, "segment", {**events.segment_payload(seg), "text": seg["text"]})
         return seg
 
     def insert_segment(self, generation_id: str, text: str, *, after_id: str | None = None) -> Row:
@@ -250,7 +250,7 @@ class SqliteMetadataStore:
             f"FROM generations g {where} ORDER BY g.created_at DESC, g.id DESC LIMIT ? OFFSET ?",
             (*params, per_page, (page - 1) * per_page),
         )
-        return {"items": items, "total": total, "page": page, "per_page": per_page}
+        return {"items": items, "page": page, "page_size": per_page, "total": total}
 
     def delete_generation(self, generation_id: str) -> list[str]:
         """Delete the generation (segments and exports cascade; events too). Returns blob keys to remove."""
@@ -303,7 +303,10 @@ class SqliteMetadataStore:
             tx.execute(sql, (*fields.values(), now_iso(), segment_id))
             seg = self.get_segment(segment_id)
             assert seg is not None
-            events.append_event(tx, seg["generation_id"], "segment", events.segment_payload(seg))
+            payload = events.segment_payload(seg)
+            if "text" in fields:
+                payload["text"] = seg["text"]  # inserted or edited text travels with the event
+            events.append_event(tx, seg["generation_id"], "segment", payload)
             self.refresh_generation(seg["generation_id"])
         return seg
 

@@ -85,10 +85,15 @@ def test_events_seq_monotonic_per_generation(store):
     assert evs[-1]["type"] == "generation" and evs[-1]["payload"]["status"] == "done"
     assert evs[-1]["payload"] == {"status": "done", "done_count": 3, "failed_count": 0, "total": 3}
     seg_ev = next(e for e in evs if e["type"] == "segment")
-    assert set(seg_ev["payload"]) == {"segment_id", "idx", "status", "take", "duration_s", "error"}
+    assert set(seg_ev["payload"]) == {"segment_id", "idx", "status", "take", "duration_s", "error", "text"}
+    assert seg_ev["payload"]["text"] == "S0."  # created segments carry their text
+    later = [e for e in evs if e["type"] == "segment" and e["payload"]["status"] == "done"]
+    assert "text" not in later[0]["payload"]  # status-only changes stay small
     mid = seqs[len(seqs) // 2]
     assert [e["seq"] for e in store.events_after(gen["id"], mid)] == [s for s in seqs if s > mid]
     assert store.last_event_seq(gen["id"]) == seqs[-1]
+    store.update_segment(segs[0]["id"], text="Edited.", rev=2, status="queued")
+    assert store.events_after(gen["id"])[-2]["payload"]["text"] == "Edited."
 
 
 def test_insert_segment_between_neighbours(store):
@@ -125,7 +130,8 @@ def test_list_newest_first_50_per_page_and_q(store):
         )
         ids.append(g["id"])
     first = store.list_generations()
-    assert first["total"] == 53 and len(first["items"]) == 50
+    assert set(first) == {"items", "page", "page_size", "total"}
+    assert first["total"] == 53 and len(first["items"]) == 50 and first["page_size"] == 50
     assert [g["id"] for g in first["items"]] == ids[::-1][:50]
     assert first["items"][0]["segment_count"] == 1
     second = store.list_generations(page=2)
