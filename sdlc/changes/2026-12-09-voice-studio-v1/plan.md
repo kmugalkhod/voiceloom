@@ -294,3 +294,4 @@ streams once step 1 is in.
   T-30: before the app starts it builds `frontend/dist` (`npm --prefix frontend run build`) when the build is
   missing or older than `frontend/index.html` or `frontend/src`; a failed build stops the start;
   `VOICELOOM_DEV_SKIP_BUILD=1` skips it.
+- ExportMenu enabled on partial per approved mockup (spec UX said disabled); the 409 notice lists not-ready sentences (T-23, lead decision)
