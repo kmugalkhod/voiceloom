@@ -52,9 +52,7 @@ class SecurityMiddleware:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
         origin = headers.get("origin")
         if origin is not None and not self._origin_ok(origin, headers.get("host", "")):
-            await error_response(403, "forbidden_origin", "Cross-origin request refused.")(
-                scope, receive, send
-            )
+            await error_response(403, "forbidden_origin", "Cross-origin request refused.")(scope, receive, send)
             return
         path = scope["path"]
         if path.startswith("/api/") and self._has_body(headers):
