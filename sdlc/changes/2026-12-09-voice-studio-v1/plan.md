@@ -289,3 +289,8 @@ streams once step 1 is in.
   data defaults to the repo's gitignored `data/`. Until `store/sqlite.py`, `store/blobs.py` and `queue/sqlite.py`
   exist it uses placeholder backends (no heartbeat, empty queue), so health truthfully reports the worker
   offline. The placeholders are dropped automatically as those modules land. Test: `tests/test_devserver.py`.
+- 2026-12-10 — Voices UI (T-9): `src/components/Modal.tsx` holds the shared modal layer (portal, scrim, focus
+  trap, Esc, focus restore) used by ConfirmDialog and CloneVoiceDialog. The stock VoiceCard shows its licence as
+  the card's tooltip; the visible licence lines (Kokoro under stock voices, Qwen3-TTS/Whisper in the dialog) are
+  passed in by the Voices page from `/api/voices` (T-10), never hardcoded. `VoicesPage` gets a first cut (page head,
+  "Clone a voice", the created voices) so the dialog can be used in a browser before T-10.
