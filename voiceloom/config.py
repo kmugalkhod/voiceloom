@@ -36,12 +36,12 @@ class Settings(BaseSettings):
     stock_engine: str = "kokoro"
     clone_engine: str = "qwen3tts"
     kokoro_model: str = "mlx-community/Kokoro-82M-bf16"
-    kokoro_revision: str = "main"
+    kokoro_revision: str = "a71e4d38b236d968966a2002c4c895dbd12b1c3c"
     kokoro_langs: str = "a,b"
     qwen3_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
-    qwen3_revision: str = "main"
+    qwen3_revision: str = "e7dd0585652209fa0d7783659aad4e8a324de11c"
     asr_model: str = "mlx-community/whisper-large-v3-turbo-asr-fp16"
-    asr_revision: str = "main"
+    asr_revision: str = "624c19c9af5603fa73b83bce14d4aeea96156d18"
     clone_ref_s: float = 15
 
     # Worker
