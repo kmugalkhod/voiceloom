@@ -24,7 +24,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 from voiceloom.config import Settings  # noqa: E402
-from voiceloom.text import split_text  # noqa: E402
 
 CLIP_URL = "https://archive.org/download/count_monte_cristo_0711_librivox/count_of_monte_cristo_001_dumas.mp3"
 SCRIPT = (
@@ -116,7 +115,7 @@ def main() -> None:
     p.add_argument("--skip-clone", action="store_true")
     args = p.parse_args()
     settings = Settings()
-    sentences = split_text(SCRIPT)[: args.sentences]
+    sentences = [x.strip() + "." for x in SCRIPT.split(". ") if x.strip(". ")][: args.sentences]
     report: dict[str, object] = {"baseline_rss_mb": round(rss_mb(), 1), "sentences": len(sentences)}
 
     from voiceloom.engines.kokoro import KokoroEngine
