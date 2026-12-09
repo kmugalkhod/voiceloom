@@ -335,3 +335,7 @@ streams once step 1 is in.
 - 2026-12-10 — Repo (dev-1, lead): `.gitattributes` sets `sdlc/changes/*/plan.md merge=union`, so parallel task
   branches that each append a Deviations entry merge without conflicts (git keeps both sides' lines). Check the
   merged plan.md for line order after a merge; union does not resolve edits to the same line.
+- 2026-12-10 — T-35 (dev-1, lead decision): after `POST /cancel` the API keeps unstarted segments `queued` (segment
+  statuses have no `cancelled`). The frontend shows them as "Cancelled" with no spinner while the generation is
+  `cancelled`: `segmentChipStatus(segment, generation)` in `components/StatusChip.tsx` maps queued/generating to the
+  `cancelled` chip. SegmentRow (T-19, not merged yet) must render its chip through this helper.

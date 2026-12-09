@@ -1,5 +1,6 @@
 // A status pill: always an icon plus a word, never colour alone (DESIGN.md "StatusChip", NFR-7).
 
+import type { GenerationStatus, SegmentStatus } from '../api/types'
 import { Icon } from './Icon'
 
 export type ChipStatus =
@@ -44,4 +45,14 @@ export function StatusChip({ status, durationS }: StatusChipProps) {
       {status === 'done' && durationS != null && <span className="chip-extra">{formatSeconds(durationS)}</span>}
     </span>
   )
+}
+
+/**
+ * The chip a segment row shows. Cancelling a generation leaves its unstarted segments `queued` in the API (the
+ * spec's segment statuses have no `cancelled`), so while the generation is `cancelled` those rows read
+ * "Cancelled", with no spinner, instead of "Queued" (T-35). SegmentRow uses this for its chip.
+ */
+export function segmentChipStatus(segment: SegmentStatus, generation?: GenerationStatus | null): ChipStatus {
+  if (generation === 'cancelled' && (segment === 'queued' || segment === 'generating')) return 'cancelled'
+  return segment
 }
