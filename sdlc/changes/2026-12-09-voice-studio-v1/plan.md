@@ -317,3 +317,6 @@ streams once step 1 is in.
   - Editing, regenerating or inserting into a `cancelled` generation resumes it: the status goes back to
     `queued`, and the segments the cancel left queued get their jobs back (priority 30), so it can finish.
   - Edit, regenerate, insert and delete each delete the generation's `exports` rows and their blobs.
+- 2026-12-10 — Repo (dev-1, lead): `.gitattributes` sets `sdlc/changes/*/plan.md merge=union`, so parallel task
+  branches that each append a Deviations entry merge without conflicts (git keeps both sides' lines). Check the
+  merged plan.md for line order after a merge; union does not resolve edits to the same line.
