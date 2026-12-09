@@ -1,0 +1,224 @@
+{
+  "engine": "kokoro",
+  "model": "mlx-community/Kokoro-82M-bf16",
+  "licence": "Apache-2.0",
+  "sample_rate": 24000,
+  "voices": [
+    {
+      "id": "af_heart",
+      "name": "Heart",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "af_alloy",
+      "name": "Alloy",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "af_aoede",
+      "name": "Aoede",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "af_bella",
+      "name": "Bella",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "af_jessica",
+      "name": "Jessica",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "af_kore",
+      "name": "Kore",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "af_nicole",
+      "name": "Nicole",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "af_nova",
+      "name": "Nova",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "af_river",
+      "name": "River",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "af_sarah",
+      "name": "Sarah",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "af_sky",
+      "name": "Sky",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "female",
+      "accent": "American"
+    },
+    {
+      "id": "am_adam",
+      "name": "Adam",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "male",
+      "accent": "American"
+    },
+    {
+      "id": "am_echo",
+      "name": "Echo",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "male",
+      "accent": "American"
+    },
+    {
+      "id": "am_eric",
+      "name": "Eric",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "male",
+      "accent": "American"
+    },
+    {
+      "id": "am_fenrir",
+      "name": "Fenrir",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "male",
+      "accent": "American"
+    },
+    {
+      "id": "am_liam",
+      "name": "Liam",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "male",
+      "accent": "American"
+    },
+    {
+      "id": "am_michael",
+      "name": "Michael",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "male",
+      "accent": "American"
+    },
+    {
+      "id": "am_onyx",
+      "name": "Onyx",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "male",
+      "accent": "American"
+    },
+    {
+      "id": "am_puck",
+      "name": "Puck",
+      "lang": "a",
+      "language": "en-us",
+      "gender": "male",
+      "accent": "American"
+    },
+    {
+      "id": "bf_alice",
+      "name": "Alice",
+      "lang": "b",
+      "language": "en-gb",
+      "gender": "female",
+      "accent": "British"
+    },
+    {
+      "id": "bf_emma",
+      "name": "Emma",
+      "lang": "b",
+      "language": "en-gb",
+      "gender": "female",
+      "accent": "British"
+    },
+    {
+      "id": "bf_isabella",
+      "name": "Isabella",
+      "lang": "b",
+      "language": "en-gb",
+      "gender": "female",
+      "accent": "British"
+    },
+    {
+      "id": "bf_lily",
+      "name": "Lily",
+      "lang": "b",
+      "language": "en-gb",
+      "gender": "female",
+      "accent": "British"
+    },
+    {
+      "id": "bm_daniel",
+      "name": "Daniel",
+      "lang": "b",
+      "language": "en-gb",
+      "gender": "male",
+      "accent": "British"
+    },
+    {
+      "id": "bm_fable",
+      "name": "Fable",
+      "lang": "b",
+      "language": "en-gb",
+      "gender": "male",
+      "accent": "British"
+    },
+    {
+      "id": "bm_george",
+      "name": "George",
+      "lang": "b",
+      "language": "en-gb",
+      "gender": "male",
+      "accent": "British"
+    },
+    {
+      "id": "bm_lewis",
+      "name": "Lewis",
+      "lang": "b",
+      "language": "en-gb",
+      "gender": "male",
+      "accent": "British"
+    }
+  ]
+}
