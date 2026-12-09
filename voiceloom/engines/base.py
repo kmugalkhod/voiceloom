@@ -41,6 +41,13 @@ class TranscriptSegment:
     text: str
 
 
+@dataclass(frozen=True)
+class TranscriptResult:
+    text: str
+    segments: list[TranscriptSegment]
+    language: str | None = None
+
+
 @runtime_checkable
 class TTSEngine(Protocol):
     name: str
@@ -81,4 +88,4 @@ class Transcriber(Protocol):
     @property
     def loaded(self) -> bool: ...
 
-    def transcribe(self, audio: Path, language: str | None = None) -> list[TranscriptSegment]: ...
+    def transcribe(self, audio: Path, language: str | None = None) -> TranscriptResult: ...
