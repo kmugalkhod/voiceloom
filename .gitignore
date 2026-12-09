@@ -5,3 +5,10 @@ dist/
 .env
 .env.local
 .DS_Store
+
+# added by sdlc init
+venv/
+.pytest_cache/
+
+# personal AI-native SDLC settings
+sdlc.yaml
