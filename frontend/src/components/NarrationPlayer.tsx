@@ -57,12 +57,11 @@ export function NarrationPlayer({
   )
   const gapS = pauseMs / 1000
   const starts = useMemo(() => {
-    let t = 0
-    return playable.map((s) => {
-      const start = t
-      t += (s.duration_s ?? 0) + gapS
-      return start
-    })
+    const out: number[] = []
+    for (let i = 0; i < playable.length; i++) {
+      out.push(i === 0 ? 0 : out[i - 1] + (playable[i - 1].duration_s ?? 0) + gapS)
+    }
+    return out
   }, [playable, gapS])
   const total = playable.length
     ? starts[playable.length - 1] + (playable[playable.length - 1].duration_s ?? 0)
