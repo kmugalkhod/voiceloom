@@ -89,7 +89,11 @@ class SecurityMiddleware:
 
 
 class SPAStaticFiles(StaticFiles):
-    """Serves the built UI; unknown non-/api paths fall back to index.html for client routing."""
+    """Serves the built UI; unknown non-/api paths fall back to index.html for client routing.
+
+    It is not mounted as a route: the 404 handler calls it, so it can never shadow an API route,
+    including routers added after create_app().
+    """
 
     async def get_response(self, path: str, scope: Scope) -> Any:
         if path == "api" or path.startswith("api/"):
@@ -121,7 +125,18 @@ def _install_error_handlers(app: FastAPI) -> None:
         return error_response(exc.status, exc.code, exc.message, exc.details)
 
     @app.exception_handler(StarletteHTTPException)
-    async def _http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+    async def _http_error(request: Request, exc: StarletteHTTPException) -> Any:
+        ui: SPAStaticFiles | None = getattr(request.app.state, "ui", None)
+        if (
+            exc.status_code == 404
+            and ui is not None
+            and request.method in ("GET", "HEAD")
+            and not (request.url.path == "/api" or request.url.path.startswith("/api/"))
+        ):
+            try:
+                return await ui.get_response(request.url.path.lstrip("/"), request.scope)
+            except StarletteHTTPException:
+                pass
         code = HTTP_CODES.get(exc.status_code, "http_error")
         message = exc.detail if isinstance(exc.detail, str) else code.replace("_", " ")
         return JSONResponse(error_body(code, message), status_code=exc.status_code, headers=exc.headers)
@@ -189,7 +204,6 @@ def create_app(
         app.include_router(module.router)
 
     dist = static_dir if static_dir is not None else DEFAULT_DIST
-    if (dist / "index.html").is_file():
-        app.mount("/", SPAStaticFiles(directory=dist, html=True), name="ui")
+    app.state.ui = SPAStaticFiles(directory=dist, html=True) if (dist / "index.html").is_file() else None
 
     return app
