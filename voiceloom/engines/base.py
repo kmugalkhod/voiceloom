@@ -1,0 +1,84 @@
+"""Engine Protocols (NFR-6). Implementations: fake (tests), kokoro, qwen3tts, whisper."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class SynthResult:
+    """Mono float32 audio in [-1, 1] at `sample_rate`."""
+
+    audio: np.ndarray
+    sample_rate: int
+
+    @property
+    def duration_s(self) -> float:
+        return len(self.audio) / self.sample_rate if self.sample_rate else 0.0
+
+
+@dataclass(frozen=True)
+class VoiceInfo:
+    """A voice the engine offers (stock) or a prepared clone."""
+
+    id: str
+    name: str
+    engine: str
+    language: str
+    kind: str = "stock"
+    licence: str | None = None
+    tags: tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class TranscriptSegment:
+    start_s: float
+    end_s: float
+    text: str
+
+
+@runtime_checkable
+class TTSEngine(Protocol):
+    name: str
+    sample_rate: int
+    max_chars: int
+    supports_cloning: bool
+
+    def load(self) -> None:
+        """Load model weights (may download on first use)."""
+        ...
+
+    def unload(self) -> None:
+        """Free the model and its memory."""
+        ...
+
+    @property
+    def loaded(self) -> bool: ...
+
+    def voices(self) -> list[VoiceInfo]:
+        """Stock voices; must not need the model loaded."""
+        ...
+
+    def prepare_voice(self, sample: Path, transcript: str | None, out_dir: Path) -> dict[str, Any]:
+        """Build clone artifacts (reference window and text) in out_dir; return metadata."""
+        ...
+
+    def synthesize(self, text: str, voice: str | Path, *, speed: float = 1.0) -> SynthResult: ...
+
+
+@runtime_checkable
+class Transcriber(Protocol):
+    name: str
+
+    def load(self) -> None: ...
+
+    def unload(self) -> None: ...
+
+    @property
+    def loaded(self) -> bool: ...
+
+    def transcribe(self, audio: Path, language: str | None = None) -> list[TranscriptSegment]: ...

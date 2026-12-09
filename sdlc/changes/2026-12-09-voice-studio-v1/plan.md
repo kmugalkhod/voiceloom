@@ -113,6 +113,13 @@ All new.
 The verify setup step (`sdlc.yaml`, set from architecture Q1) installs `.[dev,engines]` into the 3.12 venv. Exact
 versions that fail to resolve get the nearest working release, recorded under Deviations.
 
+**Working pins (T-1, resolved by `uv pip install -e '.[dev,engines]'` on Python 3.12, 2026-12-10).** Every
+constraint above resolved as written, so nothing is a deviation: fastapi 0.166.0 (starlette 1.10.0),
+uvicorn 0.56.0, sse-starlette 3.7.1, pydantic-settings 2.16.4, python-multipart 0.0.34, python-ulid 3.2.1,
+numpy 2.5.5, soundfile 0.13.1, pyloudnorm 0.1.1, httpx 0.28.1, mcp 2.3.0, psutil 7.2.2; engines: mlx-audio 0.6.10,
+mlx 0.32.5, misaki 0.9.4, spacy 3.8.18, num2words 0.5.14, phonemizer-fork 3.3.2, espeakng-loader 0.2.4,
+en_core_web_sm 3.8.0; dev: pytest 8.4.2, pytest-timeout 2.4.0, ruff 0.14.14. `import mlx_audio` works.
+
 ## Order of work
 Each step leaves `python3 .sdlc/bin/sdlc.py verify` green. Steps 2–5 (backend) and 7 (frontend) are independent
 streams once step 1 is in.
@@ -253,3 +260,15 @@ streams once step 1 is in.
 
 ## Deviations
 <!-- Appended during build: date — what changed vs the plan — why. -->
+- 2026-12-10 — Layout (from the task breakdown): `voiceloom/services.py` becomes the package `voiceloom/services/`
+  (`__init__.py`, `voices.py`, `generations.py`, `segments.py`, `exports.py`); the health route lives in
+  `voiceloom/api/app.py` instead of `routes_health.py`; the `EventPoller` lives in `voiceloom/api/sse.py` instead of
+  `voiceloom/events.py` (which keeps `append_event`). Extra test files beyond the list above: `test_api_exports.py`,
+  `test_blobs.py`, `test_devserver.py`, `test_engines_fake.py`, `test_sample.py`, `test_smoke.py`,
+  `tests/engines/__init__.py`, `tests/fixtures/make_fixtures.py`. Why: smaller modules per use case and one test
+  file per module, so parallel tasks don't collide.
+- 2026-12-10 — Frontend tooling (T-2): `vitest` is pinned `~4.0.18` (still within `^4`) because npm 10.9.2 crashes
+  (`Cannot read properties of null (reading 'edgesOut')`) resolving vitest 4.1's optional-peer set with vite 7.
+  Added `@types/react@^19.2` and `@types/react-dom@^19.2` (needed for `tsc`, omitted from the list). One
+  `tsconfig.json` (noEmit, covers `src` and `vite.config.ts`) instead of the generator's app/node split; the
+  generator's oxlint is replaced by the planned eslint flat config; build is `tsc --noEmit && vite build`.
