@@ -1,151 +1,220 @@
-# Voiceloom design standard
+# Voiceloom design standard (revision 2)
 
-Source of truth for every UI task. The reference rendering is
-`sdlc/changes/2026-12-09-voice-studio-v1/design/mockup.html`; its `:root` block holds these tokens verbatim,
-so copy them into `frontend/src/styles/tokens.css` as they are.
+This file is the source of truth for every UI task. The reference rendering is
+`sdlc/changes/2026-12-09-voice-studio-v1/design/mockup.html`. Its `:root` (dark, the default) and
+`[data-theme="light"]` blocks hold these tokens verbatim, so copy them into
+`frontend/src/styles/tokens.css` unchanged.
 
 ## Direction
 
-**The spotting list.** Voiceloom looks like a post-production cue sheet, not an AI chat box. Every
-sentence is a numbered cue with in/out timecodes, a take and a status, set in ruled rows on cool paper in
-blue-black ink. A chartreuse highlighter, the "streamer", marks what is playing, and it is the only accent.
+**A calm, dark studio where the sentence is the unit.** The look is a polished modern product studio in
+the spirit of ElevenLabs Studio, as the owner asked:
+- graphite surfaces in three steps, with soft 8–16 px radii and hairline borders;
+- one confident ember-coral accent for primary actions, playback and selection;
+- a gradient orb for every voice;
+- a waveform timeline in the player.
 
-Operate mode: the task, the state and familiar affordances come first. The brand lives in a few details:
-ruled rows, tabular timecodes, the 2 px ink rule under page headers, the ink-filled primary button and
-the streamer.
+Two things carry the product's mechanism:
+- **numbered sentence rows with timecodes**;
+- **a live now-playing highlight**, made of an accent wash up to the playhead, a 2 px accent sweep line,
+  a "Now playing" label and the accent pause button.
 
-Refuse: dark near-black with a purple or neon glow (the category default), soft shadowed cards as the
-page structure, gradient text, eyebrow labels, emoji or unicode glyphs as icons.
+Operate mode: the task, the state and the familiar controls come first. Avoid:
+- neon glows and coloured halo shadows;
+- gradient text;
+- eyebrow labels;
+- emoji or unicode glyphs as icons;
+- nested cards;
+- a coloured side-stripe border on rows.
 
-## Color (OKLCH)
+## Colour (OKLCH)
 
-| Token | Light | Dark | Use |
+| Token | Dark (default) | Light | Use |
 |---|---|---|---|
-| `--paper` | `oklch(97.6% 0.006 205)` | `oklch(19.5% 0.014 255)` | app ground |
-| `--paper-raised` | `oklch(99.4% 0.003 205)` | `oklch(23% 0.016 255)` | inputs, popovers, dialogs, cards, player |
-| `--paper-sunk` | `oklch(94.6% 0.009 210)` | `oklch(16.5% 0.012 255)` | sidebar, disabled fill, empty tracks |
-| `--paper-hover` | `oklch(95.6% 0.01 210)` | `oklch(25.5% 0.018 255)` | row and button hover |
-| `--rule` | `oklch(89.5% 0.012 215)` | `oklch(30% 0.018 255)` | hairlines between rows |
-| `--rule-strong` | `oklch(80% 0.016 225)` | `oklch(40% 0.02 255)` | input borders, queued outline |
-| `--ink` | `oklch(23% 0.028 258)` | `oklch(94% 0.008 205)` | text, primary button, header rule |
-| `--ink-2` | `oklch(41% 0.024 255)` | `oklch(80% 0.012 215)` | secondary text |
-| `--ink-3` | `oklch(51% 0.02 250)` | `oklch(70% 0.014 225)` | meta, placeholders (AA on paper) |
-| `--ink-inverse` | `oklch(98% 0.004 205)` | `oklch(19.5% 0.014 255)` | text on ink |
-| `--streamer` | `oklch(91% 0.185 118)` | `oklch(88% 0.18 118)` | playing highlight; always with dark ink text |
-| `--streamer-soft` | `oklch(96.5% 0.06 118)` | `oklch(33% 0.06 125)` | wash behind the playing row |
-| `--streamer-line` | `oklch(52% 0.14 132)` | `oklch(84% 0.17 120)` | sweep line on the playing row |
-| `--run` / `--run-soft` | `oklch(48% 0.16 256)` / `oklch(94.5% 0.03 256)` | `74% 0.12 256` / `28% 0.05 256` | generating, preparing, busy worker, download |
-| `--ok` / `--ok-soft` | `oklch(46% 0.11 155)` / `oklch(95% 0.035 155)` | `76% 0.11 155` / `27% 0.04 155` | done, ready, worker idle |
-| `--fail` / `--fail-soft` | `oklch(50% 0.19 27)` / `oklch(95.5% 0.03 27)` | `72% 0.15 27` / `28% 0.06 27` | failed, offline, destructive |
-| `--warn` / `--warn-soft` | `oklch(50% 0.12 70)` / `oklch(95.5% 0.05 85)` | `80% 0.12 80` / `29% 0.05 80` | partial, low disk |
-| `--focus` | `oklch(55% 0.2 256)` | `oklch(74% 0.14 256)` | focus ring |
-| `--scrim` | `oklch(23% 0.028 258 / .38)` | `oklch(10% 0.01 255 / .6)` | behind dialogs |
+| `--bg` | `15.5% 0.008 265` | `98.6% 0.002 265` | app ground, top bar |
+| `--surface` | `19% 0.009 265` | `100% 0 0` | sidebar, cards, editor, table, hovered row |
+| `--surface-2` | `22.5% 0.011 265` | `97% 0.003 265` | inputs, popovers, dialogs, player, table head |
+| `--surface-3` | `26.5% 0.013 265` | `94.5% 0.005 265` | hover on surface-2, active nav, queued chip, tracks |
+| `--hover` | `24.5% 0.012 265` | `96% 0.004 265` | ghost hover |
+| `--border` | `29% 0.012 265` | `91.5% 0.005 265` | hairlines |
+| `--border-strong` | `37% 0.014 265` | `84% 0.008 265` | inputs, secondary buttons, popovers |
+| `--text` | `96.5% 0.004 265` | `20% 0.01 265` | primary text |
+| `--text-2` | `78% 0.01 265` | `40% 0.012 265` | secondary text |
+| `--text-3` | `66% 0.012 265` | `50% 0.012 265` | meta, placeholders (AA) |
+| `--text-4` | `48% 0.012 265` | `70% 0.01 265` | decorative only: indices, disabled, waveform bars |
+| `--accent` | `72% 0.165 40` | `60% 0.19 38` | primary button, play, selection, now playing, active nav icon |
+| `--accent-hover` / `--accent-press` | `77% .15 42` / `66% .17 38` | `55% .19 36` / `50% .18 35` | button states |
+| `--accent-ink` | `19% 0.04 35` | `99% 0.005 40` | text on accent |
+| `--accent-soft` / `--accent-line` | accent at 14% / 50% | accent at 10% / 55% | washes, focus halo / outlines |
+| `--run`, `--ok`, `--fail`, `--warn` (+ `-soft` at about 13%) | `74% .12 250`, `77% .13 158`, `70% .17 22`, `82% .13 85` | `50% .16 255`, `48% .12 158`, `52% .19 25`, `52% .12 70` | generating/busy, done/ready/idle, failed/offline/danger, partial/low disk |
+| `--focus` | `80% 0.12 45` | `60% 0.19 38` | focus ring (`--ring`: 2 px bg gap + 2 px focus) |
+| `--scrim` | `8% .01 265 / .62` | `20% .01 265 / .35` | behind dialogs (+ 3 px blur) |
 
-Light is the default theme. Dark follows `prefers-color-scheme: dark` through `[data-theme="dark"]` values.
-Status colours always come with an icon and a word. Colour is never the only signal (NFR-7).
+The theme follows the user's choice, defaulting to dark: `:root` is dark and `[data-theme="light"]`
+switches to light. A "System" option can map `prefers-color-scheme: light` to light. Every status colour is
+paired with an icon and a word, so colour is never the only signal (NFR-7).
+
+**Voice orbs:** each voice gets a deterministic gradient orb. Derive two hues and an angle from a hash of the
+voice id (`h1 = hash % 360`, `h2 = h1 + 40…120`, angle from the high bits). Paint the orb as a
+`conic-gradient` across both hues at L 52% / C 0.19, add a neutral white `linear-gradient` highlight at the
+top-left, and give it a 1 px inner ring. Sizes: 20 (table), 32 (lists and picker), 44 (cloned voice
+cards). The function is `orb()` in the mockup.
 
 ## Type
 
-- UI and script: **Schibsted Grotesk** 400/500/600/700 (Google Fonts), falling back to `ui-sans-serif, system-ui`.
-- Data (timecodes, counters, durations, file sizes, kbd): **Red Hat Mono** 400/500 with tabular numerals.
-  Use mono only for measurements, never for decoration.
-- Scale: `--fs-xs 12`, `--fs-s 13`, `--fs-m 14` (UI body), `--fs-l 16` (segment text), `--fs-xl 20`
-  (dialog and empty titles), `--fs-2xl 26` (page titles, tracking -0.02em), `--fs-script 17` (script editor,
-  line-height 1.62).
-- Line heights: `--lh-tight 1.25`, `--lh-ui 1.45`, `--lh-read 1.62`. Segment text max 72ch.
+- UI and script: **Schibsted Grotesk** 400/500/600/700, falling back to `ui-sans-serif, system-ui`.
+- Data (timecodes, counters, durations, sizes, kbd): **Red Hat Mono** 400/500, with tabular numerals.
+- Scale:
 
-## Space, radius, shadow, motion
+  | Token | Size | Use |
+  |---|---|---|
+  | `--fs-xs` | 12 | |
+  | `--fs-s` | 13 | |
+  | `--fs-m` | 14 | UI body |
+  | `--fs-l` | 16 | sentence text, line-height 1.55 |
+  | `--fs-xl` | 20 | dialogs, empty states, mobile titles |
+  | `--fs-2xl` | 28 | page titles, tracking -0.025em |
+  | `--fs-script` | 17 | editor, line-height 1.65 |
 
-- Spacing (4 px base): `--s1 4`, `--s2 8`, `--s3 12`, `--s4 16`, `--s5 24`, `--s6 32`, `--s7 48`, `--s8 64`.
-  Content padding is 28/32 px on desktop and 18/16 px on mobile.
-- Radius: `--r1 3px` (chips inside text, kbd, tooltips), `--r2 6px` (buttons, inputs, rows, banners),
-  `--r3 10px` (popovers, dialogs), `--r-pill` (status chips).
-- Shadows only on floating layers: `--shadow-pop` (menus, picker, tooltip), `--shadow-dialog`, and
-  `--shadow-bar` (the sticky player). Rows and cards are flat and separated by rules.
-- Motion: `--ease-out cubic-bezier(.16,1,.3,1)`, `--t-fast 120ms`, `--t-med 220ms`. The only continuous
-  motion is status: the spinner, the pulsing busy dot, the blinking generating cell and the preview
-  equaliser. `prefers-reduced-motion` stops all of them.
+## Space, radius, elevation, motion
+
+- **Spacing:** a 4 px base (`--s1`…`--s8`: 4, 8, 12, 16, 24, 32, 48, 64). Content padding is 32/36 px on
+  desktop and 20/16 px on mobile.
+- **Radius:**
+
+  | Token | Size | Use |
+  |---|---|---|
+  | `--r1` | 4 | kbd, small tags |
+  | `--r2` | 8 | buttons, inputs, menu items |
+  | `--r3` | 12 | rows, cards, popovers, banners |
+  | `--r4` | 16 | editor, side panel, table, player, dialogs |
+  | `--r-pill` | pill | chips, counts |
+
+- **Elevation:** neutral shadows only.
+  - `--shadow-1`: primary button.
+  - `--shadow-pop`: menus, picker, tooltip, hovered voice card.
+  - `--shadow-dialog`: dialogs.
+  - `--shadow-bar`: the floating player.
+  - Never use coloured glows.
+- **Motion:**
+  - Timing: `--ease-out cubic-bezier(.16,1,.3,1)`, `--t-fast 140ms`, `--t-med 240ms`.
+  - Hover and focus transitions apply to background, border, colour and shadow.
+  - Buttons press down 1 px. A voice card lifts 1 px on hover. The play button scales to 1.04.
+  - Continuous motion is limited to status: spinner, busy-dot pulse, generating cell, preview equaliser.
+  - `prefers-reduced-motion` turns all of these off.
 
 ## Layout
 
-- **Shell:** a 232 px sidebar (`--paper-sunk`) holding the logo and wordmark, the nav (Studio, Voices,
-  History, each with its own icon), and at its foot the worker status card plus "Runs on this Mac". The main
-  column has a 56 px top bar with breadcrumbs, then an optional WorkerBanner, then the content.
-- **≤ 640 px:** the sidebar is hidden. The top bar shows the logo, the worker dot with its label, and the
-  breadcrumbs. A bottom tab bar holds the three nav items. The player sits above the tab bar.
-- Page header: an H1 at 26 px, a one-line lede in `--ink-2`, primary action on the right, then a 2 px ink
-  rule under section heads and the segment-list header.
+- **Shell:** a 240 px sidebar (`--surface`) holds the logo mark and the "voiceloom" wordmark, and the nav:
+  Studio, Voices and History, each with its own icon. The active item gets a `--surface-3` fill and an
+  accent icon. The worker status card and "Runs on this Mac" sit at the foot. The main column has a
+  sticky 56 px top bar with breadcrumbs, an optional WorkerBanner (an inset rounded strip), then the
+  content.
+- **≤ 640 px:**
+  - the top bar shows the logo, the worker dot with its label, and the breadcrumbs;
+  - a bottom tab bar holds the three nav items, with the active one filled and its icon in accent;
+  - the player floats above the tab bar.
+- **Studio (new):** the doc column (borderless 28 px title, then the editor card) sits beside a 340 px
+  side panel card (Voice, Settings, Generate).
+- **Studio (open):** a header block (title, status chip, meta; progress; New script, Cancel, Export), then
+  the sentence list (rows with 4 px gaps), then the floating player inset 20 px from the edges.
 
-## Components (what each must look like)
+## Components
 
-- **Button:** 36 px tall; `primary` is an ink fill with inverse text, `secondary` is raised paper with a
-  strong rule, `ghost` is text only, `danger` is a fail fill. `btn-l` is 46 px (Generate) and `btn-s` 30 px.
-  When disabled it uses the sunk fill with `--ink-3` text, and the reason is shown next to it in text.
-- **IconButton:** 32 px square with a transparent background; hover adds the hover fill and a rule. It
-  always has an `aria-label`.
-- **Icons:** the authored 20 px set in the mockup sprite (1.6 stroke, round caps): studio, voices, history,
-  play, pause, prev, next, edit, regen, more, download, search, plus, trash, close, check, chev, alert,
-  upload, open, cloud-off, sliders, rename, lock, file. Lift the SVG paths. Don't swap in emoji or glyphs.
-- **StatusChip:** a pill of icon and word. queued is a hollow ring with an outline; generating and
-  preparing are a spinner on run-soft; done and ready are a check on ok-soft, and done can append its
-  duration in mono; failed is an alert on fail-soft; partial is an alert on warn-soft; cancelled is a
-  cross on sunk.
-- **Worker status:** a dot plus a label and a sub-line. idle is a solid ok dot ("Worker ready · No model
-  loaded" or the loaded engine). busy (loading, downloading, generating) is a pulsing run dot. offline is
-  a hollow fail ring ("Worker offline · Jobs wait in the queue").
-- **WorkerBanner:** a full-width strip under the top bar. offline uses fail-soft, the model download uses
-  run-soft with a progress meter, and low disk uses warn-soft.
-- **SegmentRow:** a five-column grid: № (mono) | in/out timecodes (mono, two lines) | text (16 px) |
-  status chip (+ "take n") | actions (play, edit, regenerate, more). The actions sit at 55% opacity and
-  reach full opacity on hover or focus-within, and always on failed, playing and menu-open rows. A failed
-  row has a fail-soft wash from the left, a reason line, and a Retry button in place of regenerate. In
-  edit mode the textarea gets a focus ring, with "Save and regenerate", Cancel and the hint "Esc cancels ·
-  only this sentence is regenerated". The playing row gets the streamer: a `--streamer-soft` wash up to
-  the playhead, a 2 px `--streamer-line` sweep with a caret, the text on a `--streamer` highlight, a
-  "Now playing" label and `aria-current="true"`.
-- **Progress:** "5 / 14 sentences" in text, plus one cell per sentence: done is ink, generating is run
-  (blinking), failed is a red hatch, queued is hollow and cancelled is pale.
-- **NarrationPlayer:** a sticky bottom bar with prev, a 44 px round ink play/pause and next. The timeline
-  has one block per segment, its width proportional to duration plus pause. Past blocks are filled, the
-  active block is streamer with an ink outline, and the playhead is an ink line with a knob. Above it sit
-  "Sentence 5 of 14" and the time in mono.
-- **ExportMenu:** a secondary button with a chevron. While the narration isn't complete it is disabled
-  and the tooltip reads "Export unlocks when all N sentences are done" (inline text on mobile). The menu
-  lists WAV (16-bit, 24 kHz), MP3 (192 kbps), Timings JSON and SRT subtitles, each with a sub-line. A 409
-  shows as an inline error notice that lists the sentences that aren't ready.
-- **VoicePicker:** a 56 px button showing an avatar initial, the name, and "Stock · Kokoro · American
-  English". Its popover has a search field, the groups My voices / Stock · American English / Stock ·
-  British English, a preview button on every option, and a preparing voice listed but disabled.
-- **ScriptEditor:** a title input with no border except a bottom rule, then a ruled-paper textarea
-  (rule lines at the line height). Its foot has the hint and the mono counter "n / 20,000", which turns
-  fail-coloured past the limit with the reason under Generate.
-- **VoiceCard:** stock voices sit in a hairline grid of tiles (avatar, name, language · gender, preview).
-  The playing tile gets streamer-soft and an equaliser. Cloned voices are wider tiles with an ink avatar,
-  the meta, "Added date", a status chip and a menu (Rename, Delete voice), plus a note for
-  preparing/failed.
-- **CloneVoiceDialog:** 520 px. It holds a drop zone (or a file chip once a file is chosen), a length
-  meter on a 0–100 s scale with the accepted band (10–90) and the recommended band (30–60), the marker and
-  a live message, then Name, Words spoken in the sample (optional), the consent checkbox, the licence line,
-  and Cancel / Clone voice. Clone voice is disabled until consent is ticked and the file is valid.
-- **ConfirmDialog:** an `alertdialog` 420 px wide, with the title as a question, a consequence sentence,
-  and Cancel (initial focus) and a danger action named for what it does.
-- **EmptyState:** a dashed-ring icon, a title, one sentence and one action. An inline variant is used
-  inside a page section.
-- **HistoryTable:** a real `<table>` with a 2 px ink rule under the head. Its columns are Title (link),
-  Voice, Created (mono), Sentences, Length, Status and actions (play, download menu, Open, delete). At
-  ≤ 640 px each row becomes a stacked card-row.
+- **Button:**
+  - Sizes: 36 px tall; `btn-l` is 48 px (Generate, r3) and `btn-s` 30 px.
+  - Variants: `primary` (accent fill, accent-ink text), `secondary` (surface-2 with a strong border),
+    `ghost`, `danger` (fail fill).
+  - Disabled: a surface-2 fill with text-4, and the reason shown as text beside it.
+- **IconButton:** 32 px, with an `aria-label`; hover gives a surface-3 fill. In its "on" state (preview
+  playing, row paused) it gets an accent fill.
+- **Icons:** the authored 20 px sprite in the mockup (1.6 stroke, round caps). Lift the paths.
+- **StatusChip:** a pill of icon and word.
+
+  | Status | Look |
+  |---|---|
+  | queued | dashed ring on surface-3 |
+  | generating, preparing | spinner on run-soft |
+  | done, ready | check on ok-soft, with the duration in mono for done |
+  | failed | alert on fail-soft |
+  | partial | alert on warn-soft |
+  | cancelled | cross with an outline |
+
+- **Worker status:** a dot, a label and a sub-line. Idle is an ok dot ("Worker ready"). Busy is a
+  pulsing run dot ("Loading model", "Downloading model", "Generating", with the engine and queue). Offline
+  is a hollow fail ring ("Worker offline · Jobs wait in the queue").
+- **WorkerBanner:** an inset r3 strip with a tinted fill and a tinted border. Variants: offline (fail),
+  model download (run, with a meter) and low disk (warn).
+- **SegmentRow:**
+  - **Layout:** a five-column grid (№ | in/out timecodes | text | status (+ take n) | actions). The row
+    is transparent at rest; on hover or focus-within it gets a surface fill and a border.
+  - **Actions:** play, edit, regenerate and more sit at 35% opacity, and reach 100% on hover or focus,
+    and always on failed, playing and menu-open rows.
+  - **Failed:** a fail-soft card with the reason, and Retry in place of regenerate.
+  - **Editing:** a focus-border card with a soft accent halo, a textarea, "Save and regenerate",
+    Cancel, and the hint "Esc cancels · only this sentence is regenerated".
+  - **Playing:** an accent wash up to the playhead, the sweep line, an accent-line border, the
+    "Now playing" label, an accent index, the accent pause button, and `aria-current="true"`.
+- **Progress:** the text "5 / 14 sentences" plus 6 px rounded cells: done is text-2, generating is run
+  (blinking), failed is fail, queued is surface-3, cancelled is outlined.
+- **NarrationPlayer:** a floating r4 bar on surface-2. It holds prev, a 46 px accent round play/pause
+  and next, then "Sentence 5 of 14" and the time in mono. The **waveform timeline** has one group per
+  segment (flex-grow = duration + pause) made of 2 px bars: played bars are text-2, the active group is
+  accent on an accent-soft fill, and upcoming bars are text-4. The playhead is a text-coloured line with
+  a knob. The timeline is a `role="slider"` with `aria-valuetext`. Use the real peaks per segment when
+  they are available (the worker can store about 32 peaks per segment); otherwise use deterministic
+  placeholder heights.
+- **ExportMenu:** a secondary button with a chevron. It stays disabled until every sentence is done,
+  with the tooltip "Export unlocks when all N sentences are done" (shown inline on mobile). The menu has
+  WAV, MP3, Timings JSON and SRT, each with a sub-line. A 409 shows an inline error notice listing the
+  sentences that aren't ready.
+- **VoicePicker:** a 60 px r3 button with the orb, the name and "Stock · Kokoro · American English". Its
+  popover has search, groups (My voices / Stock · American English / Stock · British English), an orb and
+  a preview on every option, the selected option marked with an accent-soft fill and a "Selected" tag,
+  and a preparing voice listed but disabled.
+- **ScriptEditor:** a borderless title input (accent underline on focus) and an r4 editor card with a
+  focus halo; it turns red with a halo when over the limit. Its foot holds the hint and the mono counter
+  "n / 20,000".
+- **VoiceCard:** stock voices are r3 cards in a 250 px auto-fill grid (orb, name, language · gender,
+  preview). The playing card gets an accent-soft fill, an accent border, an equaliser and the accent
+  pause button. Cloned voices use wider cards with a 44 px orb, the meta, "Added date", a status chip and
+  a ⋯ menu (Rename, Delete voice), plus a note while preparing or failed.
+- **CloneVoiceDialog:** a 540 px r4 dialog on surface-2. It holds:
+  - a drop zone (accent icon; its hover turns accent-soft) or a file chip once a file is chosen;
+  - a length meter on a 0–100 s scale showing the accepted band (10–90), the recommended band (30–60,
+    ok-coloured), a marker, its value tag and a live message;
+  - Name, "Words spoken in the sample (optional)", and the consent checkbox (accent when ticked);
+  - the licence line, then Cancel and Clone voice.
+
+  Clone voice stays disabled until consent is given and the file is valid.
+- **ConfirmDialog:** an `alertdialog` 440 px wide with the question as its title, a consequence sentence,
+  Cancel (initial focus) and a danger action named for what it does.
+- **EmptyState:** an r4 icon tile with an accent icon, a title, one sentence and one action. The inline
+  variant is a dashed card.
+- **HistoryTable:**
+  - An r4 bordered table with a surface-2 header.
+  - Columns: Title (link, accent on hover), Voice (a 20 px orb and the name), Created (mono), Sentences,
+    Length, Status, then the actions (play, download menu, Open, delete).
+  - At ≤ 640 px the rows become stacked cards.
 
 ## States every screen handles
 
-default, filled, empty, loading (skeleton rows), generating, failed segment, partial, cancelled, not found,
-worker offline, model downloading, low disk, export not ready, and upload rejected (not_audio, too_short,
-too_long, silent, clipped, too_large) — with hover, focus-visible and disabled on every control.
+Every screen must handle these states:
+- default, filled, empty;
+- loading (skeleton rows);
+- generating, failed segment, partial, cancelled, not found;
+- worker offline, model downloading, low disk;
+- export not ready;
+- upload rejected (not_audio, too_short, too_long, silent, clipped, too_large).
+
+Every control must have hover, focus-visible and disabled states.
 
 ## Accessibility
 
-- Focus ring: a 2 px `--focus` outline, offset 2 px, on every interactive element.
-- One `aria-live="polite"` region announces segment and generation status changes. The progress count
-  and the worker status are live too.
-- Contrast: body text is ≥ 7:1 on paper; `--ink-3` meta is ≥ 4.5:1; streamer text always uses dark ink.
-- Playback position is shown by the "Now playing" label, `aria-current`, the timeline slider's
-  `aria-valuetext` and the highlight, so colour is never the only cue.
+- The focus ring (`--ring`) appears on every interactive element.
+- One polite live region announces segment and generation status. The progress count and the worker
+  status are live too.
+- Contrast: body text ≥ 7:1 on both themes; `--text-3` ≥ 4.5:1; `--text-4` only for decorative or
+  disabled elements.
+- The playback position is conveyed by the "Now playing" label, `aria-current`, the slider value text and
+  the highlight, never by colour alone.

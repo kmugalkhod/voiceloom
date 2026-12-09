@@ -1,22 +1,35 @@
 # Design notes: Voiceloom v1 (D-1)
 
-## Direction
+## Direction (revision 2, after the owner asked to improve the look and feel)
 
-Voiceloom is drawn as a post-production spotting list: every sentence is a numbered cue in a ruled row,
-with in/out timecodes, a take and a status, in blue-black ink on cool paper. One chartreuse highlighter,
-the "streamer", marks what is playing; everything else is quiet, so the user's script and the worker's
-honest state carry the screen.
+Voiceloom is now a polished, dark-by-default studio in the spirit of ElevenLabs Studio. It uses graphite
+surfaces with soft radii, one confident ember-coral accent, a gradient orb for each voice and a waveform
+player. It keeps the useful parts of revision 1: numbered sentence rows with timecodes, and a now-playing
+highlight that sweeps across the sentence being played.
 
-Tokens, components and rules are in `/DESIGN.md`. Product context is in `/PRODUCT.md`. The mockup is
-`design/mockup.html`: 23 desktop frames at 1280 px and 7 mobile frames at 390 px, each tagged with
-`data-frame`, `data-route`, `data-state`, `data-task` (and `data-width="390"` on mobile). Inside a frame
-the main column scrolls, so the sticky player and the tab bar stay in view.
+What changed from revision 1:
+- The paper and print metaphor is gone.
+- Dark is the default theme and is first class; light is an equal theme set by `[data-theme="light"]`.
+- The accent moved from a highlighter green to coral and now drives the primary buttons, play,
+  selection, the active nav icon and the now-playing state.
+- Rows are rounded cards that rise on hover.
+- Voice orbs replace the letter avatars in the picker, the voice cards and History.
+- The player floats and has a waveform timeline.
+- The side panel, editor, table and dialogs are softer cards.
+- Hover, focus, press and lift transitions are applied throughout.
 
-Process: the impeccable skill (v4.0.4) was used: init (PRODUCT.md), new-work (direction seed `9e94040d`,
-which assigned candidate 4 of my list: ADR cue sheet / subtitle spotting list), then shape and build, and
-its detector ran clean (`[]`) after Geist Mono was replaced with Red Hat Mono. Because the run was
-unattended, no question round, no decision page and no finish-reviewer subagent were possible; those
-steps were done in-thread and are listed here.
+Every frame, state and `data-*` attribute from revision 1 is kept, and one frame was added: "Studio –
+done, light theme" (`data-state="done-light"`). The "dark theme" frame now matches the default.
+
+Tokens, components and rules are in `/DESIGN.md`, and product context is in `/PRODUCT.md`. The mockup,
+`design/mockup.html`, has 24 desktop frames at 1280 px and 7 mobile frames at 390 px. Inside each frame
+the main column scrolls, so the floating player and the tab bar stay in view.
+
+Process: I used the impeccable skill. Revision 1 went through init, new-work (seed `9e94040d`), shape
+and build. Revision 2 follows the owner's explicit request for the category-standard studio feel. The
+detector runs clean (`[]`) after I removed two findings: the coloured glow on the play button and a radial
+halo on the orbs. The run was unattended, so there was no question round, no decision page and no
+finish-reviewer subagent; I did those checks myself in this thread.
 
 ## Screens (frame → route → state)
 
@@ -37,7 +50,8 @@ steps were done in-thread and are listed here.
 | Voices – delete confirmation | /voices | confirm-delete | T-9 T-5 |
 | History – populated, download menu open | /history | populated | T-24 |
 | History – empty / search no results / delete confirmation | /history | empty, no-results, confirm-delete | T-24 T-5 |
-| Studio – done, dark theme | /studio/:id | done-dark | T-4 T-23 |
+| Studio – done, dark theme (the default) | /studio/:id | done-dark | T-4 T-23 |
+| Studio – done, light theme | /studio/:id | done-light | T-4 T-23 |
 | Shared components and states (chips, worker dot, buttons, banners, rows, reject copy, empty state) | — (sheet) | components | T-4 T-5 T-19 |
 | Mobile: Studio new, generating, done; Voices; Clone; History; worker offline | as above | as above | as tagged |
 
@@ -45,7 +59,7 @@ steps were done in-thread and are listed here.
 
 - **T-4 Shell:** `App.tsx` routes `/` → `/studio`, `/studio`, `/studio/:id`, `/voices`, `/history` inside a
   layout made of `Sidebar` (logo mark SVG + "voiceloom" wordmark; nav links with the `studio`, `voices` and
-  `history` icons; `aria-current="page"` on the active link, drawn as a raised fill with a 3 px ink tab; at
+  `history` icons; `aria-current="page"` on the active link, drawn as a surface-3 fill with an accent icon; at
   the foot the worker status card and "Runs on this Mac") and a top bar with breadcrumbs. At ≤ 640 px the
   sidebar becomes the mobile top bar (logo + dot + label) and a bottom tab bar. The status dot polls
   `/api/health`: alive and idle → "Worker ready" (ok dot); alive with state loading, downloading or
@@ -90,7 +104,7 @@ steps were done in-thread and are listed here.
   mobile Studio frames.
 - **T-23 NarrationPlayer + ExportMenu:** a sticky player bar as in "Studio – done, playing": it plays
   segment audio in order with the pause gap, moves the active block, the playhead, "Sentence n of N" and the
-  row streamer, and scrolls the active row into view (respecting reduced motion). The timeline is a
+  row's now-playing highlight, and scrolls the active row into view (respecting reduced motion). The timeline is a
   `role="slider"` with `aria-valuetext`. ExportMenu is disabled with the tooltip until every segment is
   done, then offers WAV, MP3, Timings JSON and SRT as download links to `/api/generations/{id}/export/{fmt}`;
   a 409 renders the "Export needs every sentence done. Not ready: …" notice.
@@ -119,8 +133,7 @@ in both themes. Streamer highlights always carry dark ink text.
 
 ## Assumptions (no human could be asked in this run)
 
-1. Light theme is the default, chosen for the use scene (long writing and listening sessions in ordinary
-   indoor light). Dark is provided via `prefers-color-scheme`.
+1. Dark is the default theme (revision 2, the owner's direction). Light is a user setting; "System" may follow `prefers-color-scheme`.
 2. No seed data exists for the UI yet. All titles, scripts, voices, dates (7–10 Dec 2026), durations and
    timecodes are synthetic. The timecodes are computed with the spec's rule (pause 300 ms; each segment
    measures its own audio).
@@ -141,6 +154,8 @@ in both themes. Streamer highlights always carry dark ink text.
 
 ## Open for the reviewer
 
-- Is the spotting-list look (light paper, ink, the single chartreuse streamer) right, or does the owner
-  want the dark ElevenLabs-like default? The dark tokens exist either way.
-- Row actions at 55% opacity until hover: keep them, or show them at full strength always?
+- Is the coral accent right, or does the owner want a different brand hue? It is one token (`--accent`
+  plus its derived values), so it is cheap to change.
+- Row actions sit at 35% opacity until hover: keep that, or show them at full strength always?
+- Waveform peaks: the player draws placeholder bars. Real peaks need about 32 values per segment from the
+  worker, which isn't in the plan yet. Without them, the builder keeps the deterministic placeholder.
