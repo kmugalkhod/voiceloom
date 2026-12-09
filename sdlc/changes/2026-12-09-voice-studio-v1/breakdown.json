@@ -1,0 +1,770 @@
+{
+  "epic": {
+    "title": "Voiceloom v1: local voice studio",
+    "description": "A local-first studio for macOS. Users pick a stock Kokoro voice or clone one from a sample (Qwen3-TTS, with Whisper transcribing the sample). They paste a long script, which is split into sentences and generated segment by segment, with live SSE progress. Each segment can be edited and regenerated on its own. The narration can be played in full, exported as WAV, MP3, timings JSON or SRT, and found again in History. The same features are available over REST and through a stdio MCP server. It is built within the approved ARCHITECTURE.md: the FastAPI API never loads a model, and a separate worker runs one job at a time from the SQLite queue. Metadata lives in SQLite and audio in a local blob store."
+  },
+  "ui": true,
+  "human": [
+    {
+      "title": "Run the real-engine check and the bench on this Apple Silicon Mac",
+      "why": "AC-17 and NFR-2/NFR-3 need about 1.5 GB of model downloads and real MLX hardware. Run `.venv/bin/pytest -m engine` and `.venv/bin/python scripts/bench.py`, then paste the output into review.md. These are outside verify and QA, which use the fake engine."
+    },
+    {
+      "title": "Do the AC-14 check of ./start.sh by hand",
+      "why": "Run ./start.sh, check health shows alive within 20 s, press Ctrl+C, and confirm `pgrep -f voiceloom` is empty. It needs a person's terminal and browser session, and the result is recorded in review.md."
+    },
+    {
+      "title": "Register voiceloom-mcp in Claude Desktop / Claude Code",
+      "why": "The MCP client config lives in the user's own app settings, outside the repo. Agents can only document the snippet in the README."
+    }
+  ],
+  "stories": [
+    {
+      "id": "S1",
+      "title": "The app starts and shows its shell",
+      "description": "Package layout, dependency manifests, settings, the API app with its security boundary, and the frontend shell (sidebar, routes, shared components) that every feature builds on.",
+      "acceptance": [
+        "verify (setup \u2192 build \u2192 test \u2192 lint) is green on the Python 3.12 venv with the .[dev,engines] extras",
+        "The API binds to 127.0.0.1 by default and rejects bad Host headers and foreign-origin POSTs",
+        "The UI shows the sidebar with Studio, Voices and History plus a worker status dot, as in the approved mockup"
+      ],
+      "tasks": [
+        {
+          "id": "T1",
+          "title": "Backend skeleton with settings and core interfaces",
+          "description": "pyproject.toml holds the core, engines and dev deps, pinned as in plan.md, plus the console scripts voiceloom-api, voiceloom-worker and voiceloom-mcp, the ruff config and the pytest config (marker `engine`, `-m 'not engine'` by default). Settings come from pydantic-settings for every VOICELOOM_* variable, and data_dir() is created with mode 0700. ids.py does ULID create and validate. The interfaces are Protocols only, with no implementations: MetadataStore and BlobStore, JobQueue, and TTSEngine/Transcriber with SynthResult and VoiceInfo. store/schema.py holds the DDL for every table and index in the ARCHITECTURE Data section, jobs included. A smoke test is included.",
+          "files": [
+            "pyproject.toml",
+            "voiceloom/__init__.py",
+            "voiceloom/config.py",
+            "voiceloom/ids.py",
+            "voiceloom/store/__init__.py",
+            "voiceloom/store/schema.py",
+            "voiceloom/queue/__init__.py",
+            "voiceloom/engines/__init__.py",
+            "voiceloom/engines/base.py",
+            "tests/test_smoke.py"
+          ],
+          "acceptance": [
+            "`uv pip install -e '.[dev,engines]'` succeeds into the 3.12 venv, and the working pins are recorded",
+            "Settings defaults: host 127.0.0.1, port 7860, and the data dir is created 0700",
+            "ids.new_id() returns a valid ULID, and is_valid_id rejects non-ULIDs",
+            "schema.py applies cleanly to an empty SQLite database",
+            "pytest and ruff pass"
+          ],
+          "qa": "none",
+          "check": "light",
+          "ui": false,
+          "depends_on": []
+        },
+        {
+          "id": "T2",
+          "title": "Frontend tooling skeleton",
+          "description": "A Vite + React + TS project with no pages. vite.config.ts builds src/main.tsx to dist, proxies /api to 7860, and holds the vitest jsdom setup. The task also adds tsconfig, the eslint flat config, the build/test/lint scripts and one vitest smoke test. .gitignore gains frontend/dist/, data/ and *.wav outside the fixtures. plan.md Deviations records the planned layout changes: services/ becomes a package, health moves into app.py, the EventPoller moves into api/sse.py, and the extra test files.",
+          "files": [
+            "frontend/package.json",
+            "frontend/package-lock.json",
+            "frontend/vite.config.ts",
+            "frontend/tsconfig.json",
+            "frontend/eslint.config.js",
+            "frontend/src/main.tsx",
+            "frontend/src/test/setup.ts",
+            "frontend/src/smoke.test.ts",
+            ".gitignore",
+            "sdlc/changes/2026-12-09-voice-studio-v1/plan.md"
+          ],
+          "acceptance": [
+            "`npm --prefix frontend run build` writes frontend/dist",
+            "`npm --prefix frontend run test` and `run lint` pass",
+            "The dependency versions match plan.md"
+          ],
+          "qa": "none",
+          "check": "light",
+          "ui": false,
+          "depends_on": []
+        },
+        {
+          "id": "T3",
+          "title": "API app shell, security middleware and health",
+          "description": "create_app(settings, store, blobs, queue) sets up the AppError \u2192 {error:{code,message,details}} handlers and the security middleware: TrustedHost, an Origin check on state-changing methods, and JSON content-type enforcement. It mounts StaticFiles for frontend/dist with an SPA fallback when that folder exists, serves /api/docs and /api/health (worker heartbeat through the MetadataStore Protocol, then loaded_engine and queue depth), and includes empty APIRouter stubs for voices, generations, segments, exports and sse. In conftest, the store/blobs/queue/client fixtures import their concrete classes lazily, and this task's own tests use stubs.",
+          "files": [
+            "voiceloom/errors.py",
+            "voiceloom/api/__init__.py",
+            "voiceloom/api/app.py",
+            "voiceloom/api/routes_voices.py",
+            "voiceloom/api/routes_generations.py",
+            "voiceloom/api/routes_segments.py",
+            "voiceloom/api/routes_exports.py",
+            "voiceloom/api/sse.py",
+            "tests/conftest.py",
+            "tests/test_security.py"
+          ],
+          "acceptance": [
+            "A bad Host header gets 400, and a POST with a foreign Origin gets 403",
+            "A non-JSON body on a JSON endpoint gets 415 in the shared error shape",
+            "GET /api/health reports api ok and the worker as offline when its heartbeat is stale",
+            "Unknown non-/api paths return index.html when dist exists",
+            "test_default_bind_loopback passes"
+          ],
+          "qa": "Start the app with commands.start. curl /api/health returns the JSON status. `curl -H 'Host: evil.com'` gets 400. A POST with `Origin: http://evil.com` gets 403. /api/docs loads in the browser.",
+          "check": "deep",
+          "ui": false,
+          "depends_on": [
+            "T1"
+          ]
+        },
+        {
+          "id": "T4",
+          "title": "Shell and shared components match the approved design",
+          "description": "The first HTML page and the app shell from DESIGN.md and design/mockup.html: index.html, a switch of the vite input to index.html, and main.tsx rendering App. App.tsx has a router for /studio, /studio/:id, /voices and /history with a layout. The design tokens CSS is added. The Sidebar has its nav and a worker status dot that polls /api/health. Placeholder Studio, Voices and History pages are added, which later tasks replace.",
+          "files": [
+            "frontend/index.html",
+            "frontend/vite.config.ts",
+            "frontend/src/main.tsx",
+            "frontend/src/App.tsx",
+            "frontend/src/styles/tokens.css",
+            "frontend/src/components/Sidebar.tsx",
+            "frontend/src/components/Sidebar.test.tsx",
+            "frontend/src/pages/StudioPage.tsx",
+            "frontend/src/pages/VoicesPage.tsx",
+            "frontend/src/pages/HistoryPage.tsx"
+          ],
+          "acceptance": [
+            "/ redirects to /studio, and each nav link routes and shows its active state",
+            "The status dot shows alive, offline or busy from /api/health",
+            "The nav is keyboard-reachable and has accessible names (NFR-7)",
+            "Sidebar.test.tsx passes, and the build serves through FastAPI"
+          ],
+          "qa": "Open the app from commands.start. Compare the shell to design/mockup.html. Click each nav item. Stop the worker and check that the dot turns to offline.",
+          "check": "normal",
+          "ui": true,
+          "depends_on": [
+            "T2",
+            "T18"
+          ]
+        },
+        {
+          "id": "T5",
+          "title": "Shared status, empty-state, banner and confirm components",
+          "description": "Shared components built to the mockup: StatusChip (queued, generating, done, failed, cancelled), EmptyState, WorkerBanner (worker offline or model downloading), and ConfirmDialog (accessible modal with focus trap and Esc). Every feature page uses them.",
+          "files": [
+            "frontend/src/components/StatusChip.tsx",
+            "frontend/src/components/EmptyState.tsx",
+            "frontend/src/components/WorkerBanner.tsx",
+            "frontend/src/components/ConfirmDialog.tsx",
+            "frontend/src/components/shared.test.tsx"
+          ],
+          "acceptance": [
+            "StatusChip renders each status with text, not colour alone",
+            "ConfirmDialog traps focus, closes on Esc and calls onConfirm only when confirmed",
+            "WorkerBanner shows its offline and downloading copy",
+            "The tests pass"
+          ],
+          "qa": "In the browser, stop the worker and check that the offline banner appears on every page. Open a delete confirm and use the keyboard: Tab stays inside it and Esc closes it.",
+          "check": "normal",
+          "ui": true,
+          "depends_on": [
+            "T2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2",
+      "title": "Voice library: stock voices, previews and cloned voices",
+      "description": "List the stock Kokoro voices with previews, clone a voice from an uploaded sample with consent, and rename or delete cloned voices (FR-1 to FR-5).",
+      "acceptance": [
+        "AC-1: GET /api/voices lists the stock voices and the saved cloned voices",
+        "AC-2: a clone without consent gets 422; a sample that is too short, too long or not audio is rejected; a valid sample gets 202 and then becomes ready",
+        "The Voices page shows the cards, previews, and the clone dialog with every state from the mockup"
+      ],
+      "tasks": [
+        {
+          "id": "T6",
+          "title": "Engine registry, stock voice manifest and fake engine",
+          "description": "The registry maps names to adapter factories and imports them lazily. stock_voices() reads the Kokoro JSON manifest (a/b English voices, with licence) without importing the adapter. FakeEngine produces deterministic sine/noise audio at 24 kHz, with length proportional to the text, and can be set to fail on a given text or index or to add a delay. FakeTranscriber is included.",
+          "files": [
+            "voiceloom/engines/registry.py",
+            "voiceloom/engines/fake.py",
+            "voiceloom/engines/kokoro_voices.json",
+            "tests/test_engines_fake.py"
+          ],
+          "acceptance": [
+            "stock_voices('kokoro') returns the manifest entries without importing mlx",
+            "FakeEngine output is deterministic and its duration grows with the text length",
+            "The configured failure raises on index 3 only",
+            "FakeTranscriber returns text and segments"
+          ],
+          "qa": "none",
+          "check": "light",
+          "ui": false,
+          "depends_on": [
+            "T1"
+          ]
+        },
+        {
+          "id": "T7",
+          "title": "Audio IO and sample validation",
+          "description": "The ffprobe/ffmpeg wrappers use a container allowlist, `-protocol_whitelist file`, `-nostdin` and a timeout. They decode to mono float32 at 24 kHz and write PCM16 WAV. Sample validation and normalisation (FR-4) trims silence, checks the length bounds, rejects silent and clipped samples, and normalises LUFS with pyloudnorm. The test fixtures are generated at test time.",
+          "files": [
+            "voiceloom/audio/__init__.py",
+            "voiceloom/audio/io.py",
+            "voiceloom/audio/sample.py",
+            "tests/test_sample.py",
+            "tests/fixtures/make_fixtures.py",
+            "tests/fixtures/tone.wav"
+          ],
+          "acceptance": [
+            "Samples that are too short, too long, silent, clipped or not audio each raise AppError with a distinct code",
+            "A valid tone decodes to 24 kHz mono, and the normalised loudness is within \u00b11 LU of the target",
+            "A file that is not in the allowlist, or that uses a URL protocol, is refused before ffmpeg runs"
+          ],
+          "qa": "none",
+          "check": "deep",
+          "ui": false,
+          "depends_on": [
+            "T1"
+          ]
+        },
+        {
+          "id": "T8",
+          "title": "Voices REST API: list, preview, clone, rename, delete",
+          "description": "services/voices.py and routes_voices.py. GET /api/voices merges the stock and cloned voices. POST preview enqueues preview_voice once and caches the result. POST clone is multipart with name, consent and an optional transcript: it caps the size while streaming, validates and normalises the sample, stores it, creates the voice in the preparing state and enqueues prepare_voice, all in one transaction, and returns 202. PATCH renames a voice. DELETE removes the rows and the blobs.",
+          "files": [
+            "voiceloom/services/__init__.py",
+            "voiceloom/services/voices.py",
+            "voiceloom/api/routes_voices.py",
+            "tests/test_api_voices.py"
+          ],
+          "acceptance": [
+            "test_lists_stock_and_cloned (AC-1)",
+            "test_requires_consent_422; too short, too long and not audio each get 422 with a code",
+            "Clone returns 202 with status preparing, and exactly one prepare_voice job is enqueued",
+            "test_upload_over_cap_413",
+            "Delete removes the sample and derived blobs",
+            "A non-ULID voice id gets 422"
+          ],
+          "qa": "With commands.start running: curl GET /api/voices. POST a clone without consent (422), with a 1 s clip (422), and with a valid 10 s WAV (202), then poll until the voice is ready. Rename it, then delete it, and check that it is gone from the list.",
+          "check": "deep",
+          "ui": false,
+          "depends_on": [
+            "T3",
+            "T6",
+            "T7",
+            "T11",
+            "T12"
+          ]
+        },
+        {
+          "id": "T9",
+          "title": "VoiceCard and CloneVoiceDialog",
+          "description": "VoiceCard shows the name, a stock/cloned badge, licence, status, a preview play button, and rename and delete for cloned voices. CloneVoiceDialog has file upload, a length hint, the name, an optional transcript and a consent checkbox. It blocks submit without consent and shows the server's upload-rejected errors inline.",
+          "files": [
+            "frontend/src/components/VoiceCard.tsx",
+            "frontend/src/components/VoiceCard.test.tsx",
+            "frontend/src/components/CloneVoiceDialog.tsx",
+            "frontend/src/components/CloneVoiceDialog.test.tsx"
+          ],
+          "acceptance": [
+            "CloneVoiceDialog.test: submit is disabled without consent, the length hint is shown, and a 422 message is rendered",
+            "VoiceCard.test: preview calls the preview endpoint, and delete asks for confirmation through ConfirmDialog"
+          ],
+          "qa": "In the browser, open the clone dialog. Try to submit without consent (blocked), upload a non-audio file (inline error), then upload a valid sample and watch it show preparing and then ready.",
+          "check": "normal",
+          "ui": true,
+          "depends_on": [
+            "T18",
+            "T5"
+          ]
+        },
+        {
+          "id": "T10",
+          "title": "Voices page",
+          "description": "Replaces the placeholder VoicesPage. It has a stock section and a cloned section, an empty state for no cloned voices, a loading state, the open-clone-dialog action, and a live status refresh while a voice is preparing.",
+          "files": [
+            "frontend/src/pages/VoicesPage.tsx",
+            "frontend/src/pages/VoicesPage.test.tsx"
+          ],
+          "acceptance": [
+            "It shows the stock voices from /api/voices and the cloned-voice empty state when there are none",
+            "A preparing voice updates to ready without a page reload",
+            "VoicesPage.test passes"
+          ],
+          "qa": "Open /voices and compare it to the mockup's empty, loading and populated states. Preview a stock voice. Clone, rename and delete a voice from the page.",
+          "check": "normal",
+          "ui": true,
+          "depends_on": [
+            "T4",
+            "T9"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S3",
+      "title": "Long scripts are generated reliably, one segment at a time",
+      "description": "The pipeline behind generation: metadata store, job queue, blob store, sentence splitter, the worker that runs one model at a time, and the SSE progress stream (FR-7 to FR-9, NFR-2, NFR-4).",
+      "acceptance": [
+        "AC-3: the splitter is deterministic and handles abbreviations, decimals, ellipses and long sentences",
+        "AC-5: a failing segment does not stop the others",
+        "AC-12: the model unloads after the idle timeout",
+        "AC-13: orphan jobs are re-queued and concurrent claims never return the same job twice",
+        "AC-4: SSE sends a snapshot first, then live events, and resumes from Last-Event-ID"
+      ],
+      "tasks": [
+        {
+          "id": "T11",
+          "title": "SQLite metadata store and event append",
+          "description": "SqliteMetadataStore uses WAL, busy_timeout 5 s and foreign keys. transaction() is a BEGIN IMMEDIATE context manager. CRUD covers voices, generations, segments (with rev), exports, events and worker_status. The generation status is derived in the same transaction as each segment change. events.append_event(tx, ...) writes an ordered seq. Generations can be listed with q-search and pagination.",
+          "files": [
+            "voiceloom/store/sqlite.py",
+            "voiceloom/events.py",
+            "tests/test_store.py"
+          ],
+          "acceptance": [
+            "The generation status follows its segments (all done means done, any failed with none running means partial, and so on), in the same transaction",
+            "Events get a monotonically increasing seq within each generation",
+            "Deleting a generation cascades to its segments, exports and events",
+            "Listing is newest first, 50 per page, and q matches the title and the text"
+          ],
+          "qa": "none",
+          "check": "deep",
+          "ui": false,
+          "depends_on": [
+            "T1"
+          ]
+        },
+        {
+          "id": "T12",
+          "title": "SQLite job queue and blob stores",
+          "description": "SqliteJobQueue (ADR-0004) provides enqueue, claim(worker_id, loaded_engine) that prefers the loaded engine, complete, fail, cancel_for_generation, drop_queued_for_segment, requeue_orphans with an attempts limit, depth and prune. LocalBlobStore writes atomically (tmp file then os.replace), confines keys to its root and has local_path. MemoryBlobStore is for tests.",
+          "files": [
+            "voiceloom/queue/sqlite.py",
+            "voiceloom/store/blobs.py",
+            "tests/test_queue.py",
+            "tests/test_blobs.py"
+          ],
+          "acceptance": [
+            "test_concurrent_claims_never_duplicate: 2 threads on separate connections, 200 jobs",
+            "test_orphan_requeued_attempts_incremented and test_failed_after_max_attempts",
+            "test_blob_key_cannot_escape_root: ../ and absolute keys are rejected",
+            "An interrupted write leaves no partial blob"
+          ],
+          "qa": "none",
+          "check": "deep",
+          "ui": false,
+          "depends_on": [
+            "T1"
+          ]
+        },
+        {
+          "id": "T13",
+          "title": "Deterministic sentence splitter",
+          "description": "text/split.py (FR-7) splits one segment per sentence. It handles abbreviations, decimals and currency, ellipses, quotes and brackets, and hard line breaks. Long sentences fall back to clause and then word splits, at most 300 characters each.",
+          "files": [
+            "voiceloom/text/__init__.py",
+            "voiceloom/text/split.py",
+            "tests/test_split.py"
+          ],
+          "acceptance": [
+            "The spec example splits exactly as written",
+            "The table of abbreviations, decimals, currency, ellipses, quotes and line breaks passes",
+            "A 900-character sentence gives at least 3 parts of at most 300 characters",
+            "Splitting is idempotent, never yields an empty segment, and joining the segments keeps every word"
+          ],
+          "qa": "none",
+          "check": "normal",
+          "ui": false,
+          "depends_on": [
+            "T1"
+          ]
+        },
+        {
+          "id": "T14",
+          "title": "Worker: engine manager, handlers and runner",
+          "description": "The Engine Manager keeps one model loaded at a time, unloads before switching, unloads after idle (del, gc, mx.clear_cache if mlx is loaded) and reports its state. The handlers are generate_segment (with the rev check that discards stale takes), prepare_voice (transcribes when no transcript is given and picks the reference window) and preview_voice. The runner has the claim loop, a heartbeat thread with RSS, orphan re-queue at start, os.nice, SIGTERM handling and pruning. The voiceloom-worker entry point is included.",
+          "files": [
+            "voiceloom/worker/__init__.py",
+            "voiceloom/worker/manager.py",
+            "voiceloom/worker/handlers.py",
+            "voiceloom/worker/runner.py",
+            "voiceloom/worker/__main__.py",
+            "tests/test_worker.py"
+          ],
+          "acceptance": [
+            "test_failure_isolated_partial (AC-5, FakeEngine fails on index 3)",
+            "test_stale_rev_result_discarded",
+            "test_idle_unload_after_timeout and test_engine_switch_unloads_first (AC-12)",
+            "test_prepare_voice_transcribes_when_no_transcript",
+            "The heartbeat updates worker_status, and SIGTERM finishes the current job and then exits"
+          ],
+          "qa": "With commands.start running (fake engine): create a generation through the API and check that its segments go from queued to done. Kill the worker in the middle of a job and restart it: the orphaned job is re-queued and finishes. /api/health shows loaded_engine as null after the idle timeout.",
+          "check": "deep",
+          "ui": false,
+          "depends_on": [
+            "T6",
+            "T7",
+            "T11",
+            "T12"
+          ]
+        },
+        {
+          "id": "T15",
+          "title": "SSE progress stream",
+          "description": "api/sse.py serves GET /api/generations/{id}/events with sse-starlette. It sends a snapshot first, then live events with seq greater than the last one sent, honours Last-Event-ID and sends a keep-alive every 15 s. One shared asyncio EventPoller fans events out to subscribers, who unsubscribe in finally.",
+          "files": [
+            "voiceloom/api/sse.py",
+            "tests/test_events_sse.py"
+          ],
+          "acceptance": [
+            "test_snapshot_first",
+            "test_stream_emits_five_segments_then_done (AC-4)",
+            "test_last_event_id_resumes_after_seq",
+            "Disconnecting removes the subscriber; there is one poller no matter how many clients connect"
+          ],
+          "qa": "With commands.start running: `curl -N /api/generations/{id}/events` during a 5-sentence generation shows a snapshot, then 5 segment events and a done event. Reconnecting with a Last-Event-ID header replays only the later events.",
+          "check": "normal",
+          "ui": false,
+          "depends_on": [
+            "T3",
+            "T11"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S4",
+      "title": "Studio: write a script, watch it generate, and edit segments",
+      "description": "Create a generation from a script and a voice, watch the segments fill in live, edit, regenerate, insert or delete one segment, and cancel the generation (FR-6, FR-8 to FR-12).",
+      "acceptance": [
+        "AC-6: editing segment 3 enqueues exactly one job, and only that segment changes",
+        "AC-7: insert-between enqueues only the new segment; cancel drops the queued jobs",
+        "AC-11: listing stays under 200 ms while the worker is busy",
+        "The Studio page shows the live progress and the edit flows from the mockup"
+      ],
+      "tasks": [
+        {
+          "id": "T16",
+          "title": "Generations REST API: create, get, list/search, cancel, delete",
+          "description": "services/generations.py and routes_generations.py. POST creates the generation, splits the script, writes the segments, one job per segment and the events, all in one transaction. GET by id returns the generation with its segments. GET list supports q and pagination (History). POST cancel drops the queued jobs and sets the status to cancelled. DELETE removes the rows and the blobs.",
+          "files": [
+            "voiceloom/services/generations.py",
+            "voiceloom/api/routes_generations.py",
+            "tests/test_api_generations.py",
+            "tests/test_history.py"
+          ],
+          "acceptance": [
+            "Creating a 5-sentence script returns 201 with 5 queued segments and 5 jobs",
+            "test_cancel_drops_queued_and_sets_cancelled",
+            "test_list_fast_while_worker_busy is under 200 ms (AC-11)",
+            "test_paginates_50_newest_first, test_q_filters_title_and_text and test_delete_removes_rows_and_blobs (AC-9)",
+            "test_non_ulid_ids_rejected",
+            "An over-length script and an unknown voice each get 422"
+          ],
+          "qa": "With commands.start running: POST a 5-sentence generation, GET it until it is done, list it with ?q=, cancel a second generation partway through and check its status, then DELETE it and check that a GET returns 404.",
+          "check": "normal",
+          "ui": false,
+          "depends_on": [
+            "T3",
+            "T11",
+            "T12",
+            "T13"
+          ]
+        },
+        {
+          "id": "T17",
+          "title": "Segments REST API: edit, regenerate, insert, delete",
+          "description": "services/segments.py and routes_segments.py. PATCH changes the text, bumps rev, drops that segment's queued job, enqueues one new job and invalidates the exports. POST regenerate, POST insert after a given index (with re-indexing), and DELETE are also covered. Each operation is one transaction that writes the rows, the job and the events.",
+          "files": [
+            "voiceloom/services/segments.py",
+            "voiceloom/api/routes_segments.py",
+            "tests/test_api_segments.py"
+          ],
+          "acceptance": [
+            "test_patch_enqueues_exactly_one_job and test_only_that_segment_changes (AC-6)",
+            "test_exports_invalidated",
+            "test_insert_between_and_enqueue_only_it (AC-7)",
+            "Deleting re-indexes the rest; an out-of-range index gets 404"
+          ],
+          "qa": "With commands.start running: generate 5 sentences, PATCH segment 3's text and check that only segment 3 goes back to queued and then done (the others keep their audio keys). Insert after index 1 and check that only the new segment is generated. Delete a segment and check that the indexes are contiguous.",
+          "check": "normal",
+          "ui": false,
+          "depends_on": [
+            "T3",
+            "T11",
+            "T12",
+            "T13"
+          ]
+        },
+        {
+          "id": "T18",
+          "title": "Frontend API client, types and SSE hook",
+          "description": "Typed fetch wrappers for every REST endpoint, with the shared error shape. TS types mirror the spec's data shapes. sse.ts is a reconnecting EventSource. useGenerationEvents applies the snapshot and the segment events to local state.",
+          "files": [
+            "frontend/src/api/client.ts",
+            "frontend/src/api/types.ts",
+            "frontend/src/api/sse.ts",
+            "frontend/src/api/useGenerationEvents.ts",
+            "frontend/src/api/client.test.ts",
+            "frontend/src/api/useGenerationEvents.test.ts"
+          ],
+          "acceptance": [
+            "useGenerationEvents.test: the snapshot and then the events update the segment statuses, and a reconnect does not duplicate them",
+            "client.test: a non-2xx response throws a typed ApiError with code and message"
+          ],
+          "qa": "none",
+          "check": "light",
+          "ui": false,
+          "depends_on": [
+            "T2"
+          ]
+        },
+        {
+          "id": "T19",
+          "title": "SegmentList and SegmentRow",
+          "description": "SegmentList shows the ordered rows, each with a StatusChip. SegmentRow covers inline edit (Save calls PATCH for that row only, Esc cancels), regenerate, insert after, delete with confirmation, play the segment, and a failed state with a retry.",
+          "files": [
+            "frontend/src/components/SegmentList.tsx",
+            "frontend/src/components/SegmentRow.tsx",
+            "frontend/src/components/SegmentRow.test.tsx"
+          ],
+          "acceptance": [
+            "SegmentRow.test: Save sends PATCH for that segment id only, and Esc restores the original text",
+            "A failed row shows a retry button that calls regenerate",
+            "The rows are keyboard-operable"
+          ],
+          "qa": "In the studio, edit sentence 3, press Esc (no change), then edit it again and Save: only row 3 regenerates. Insert a row and delete a row using the confirm dialog.",
+          "check": "normal",
+          "ui": true,
+          "depends_on": [
+            "T18",
+            "T5"
+          ]
+        },
+        {
+          "id": "T20",
+          "title": "Studio page with ScriptEditor and VoicePicker",
+          "description": "Replaces the placeholder StudioPage. ScriptEditor has an optional title, a character counter, and Generate disabled while the script is empty, over the limit or the worker is offline. VoicePicker lists the stock and ready cloned voices. /studio/:id streams progress live through useGenerationEvents into SegmentList, with a Cancel button, the NarrationPlayer and the ExportMenu. Every UX state is covered: empty, generating, failed, worker offline, model downloading.",
+          "files": [
+            "frontend/src/pages/StudioPage.tsx",
+            "frontend/src/pages/StudioPage.test.tsx",
+            "frontend/src/components/ScriptEditor.tsx",
+            "frontend/src/components/ScriptEditor.test.tsx",
+            "frontend/src/components/VoicePicker.tsx"
+          ],
+          "acceptance": [
+            "ScriptEditor.test: the counter updates and the disabled states are correct",
+            "Generate navigates to /studio/:id, and the segments fill in live",
+            "Cancel stops the queued segments, and the status shows cancelled",
+            "StudioPage.test passes"
+          ],
+          "qa": "Open /studio, paste 5 sentences, pick a voice and Generate: the rows go from queued to generating to done live. Cancel a long run. Stop the worker and check that Generate is disabled and the banner shows. Compare every state to the mockup.",
+          "check": "normal",
+          "ui": true,
+          "depends_on": [
+            "T4",
+            "T19",
+            "T23"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S5",
+      "title": "Play the narration, export it and find it in History",
+      "description": "Play the full narration with pauses, export it as WAV, MP3, timings JSON or SRT once it is complete, and browse, search, replay, download or delete past generations (FR-13 to FR-16).",
+      "acceptance": [
+        "AC-8: segments of 1.0, 2.0 and 1.5 s with 300 ms pauses give a 5.1 s WAV with exact timings; the MP3 is within 50 ms; the SRT has 3 cues; an incomplete generation gets 409 with the list of segments not ready",
+        "AC-9: History pages 50 at a time, newest first, filters with q, and deletes rows and files",
+        "The player highlights the current segment"
+      ],
+      "tasks": [
+        {
+          "id": "T21",
+          "title": "Export builder",
+          "description": "audio/export.py (ADR-0006) concatenates the segments with the configured pause and 5 ms fades, computes the timings from integer sample counts, writes the timings JSON and SRT, encodes MP3 with ffmpeg, and computes segments_hash for caching, with a lock per generation.",
+          "files": [
+            "voiceloom/audio/export.py",
+            "tests/test_export.py"
+          ],
+          "acceptance": [
+            "test_wav_duration_and_timings: 1.0, 2.0 and 1.5 s with 300 ms pauses give 5.1 s and the exact timings",
+            "test_mp3_duration_within_50ms",
+            "test_srt_three_cues",
+            "The same segments give the same segments_hash"
+          ],
+          "qa": "none",
+          "check": "normal",
+          "ui": false,
+          "depends_on": [
+            "T7"
+          ]
+        },
+        {
+          "id": "T22",
+          "title": "Exports REST API",
+          "description": "services/exports.py and routes_exports.py. POST or GET an export in wav, mp3, json or srt. It returns 409 with the indexes not ready when any segment is not done. Exports are built in the API (not the worker), cached until segments_hash changes, and streamed with a Content-Disposition filename.",
+          "files": [
+            "voiceloom/services/exports.py",
+            "voiceloom/api/routes_exports.py",
+            "tests/test_api_exports.py"
+          ],
+          "acceptance": [
+            "test_409_lists_not_ready",
+            "test_cached_until_segment_changes: a second request reuses the blob, and a PATCH forces a rebuild",
+            "All four formats download with the right content type",
+            "An unknown format gets 422"
+          ],
+          "qa": "With commands.start running: request a WAV export while the generation is running (409 with the list), then after it finishes. Check the WAV, MP3, JSON and SRT downloads. Edit a segment and check that the next export is rebuilt.",
+          "check": "normal",
+          "ui": false,
+          "depends_on": [
+            "T3",
+            "T11",
+            "T12",
+            "T21"
+          ]
+        },
+        {
+          "id": "T23",
+          "title": "NarrationPlayer and ExportMenu",
+          "description": "NarrationPlayer plays the segments in order with pause gaps, highlights the current segment, and has play/pause and seek-to-segment. ExportMenu offers the four formats, disabled with an 'export not ready' hint until every segment is done, and downloads through the exports API.",
+          "files": [
+            "frontend/src/components/NarrationPlayer.tsx",
+            "frontend/src/components/NarrationPlayer.test.tsx",
+            "frontend/src/components/ExportMenu.tsx",
+            "frontend/src/components/ExportMenu.test.tsx"
+          ],
+          "acceptance": [
+            "ExportMenu.test: disabled until complete, and four formats offered",
+            "NarrationPlayer.test: it moves to the next segment after the pause and marks the active segment",
+            "The controls have accessible labels"
+          ],
+          "qa": "In the studio, after a generation completes: play the full narration and watch the highlight move through the segments. Open the export menu and download each of the four formats. During generation, the menu shows 'not ready'.",
+          "check": "normal",
+          "ui": true,
+          "depends_on": [
+            "T18",
+            "T5"
+          ]
+        },
+        {
+          "id": "T24",
+          "title": "History page",
+          "description": "Replaces the placeholder HistoryPage. HistoryTable shows the title, voice, created and updated times, segment count, duration and status. The page adds q search, pagination, replay with NarrationPlayer, downloads through ExportMenu, open in Studio, delete with confirmation, and the empty and loading states.",
+          "files": [
+            "frontend/src/components/HistoryTable.tsx",
+            "frontend/src/components/HistoryTable.test.tsx",
+            "frontend/src/pages/HistoryPage.tsx",
+            "frontend/src/pages/HistoryPage.test.tsx"
+          ],
+          "acceptance": [
+            "It lists newest first, and the next page loads the next 50",
+            "Typing in search filters through q",
+            "Delete asks for confirmation and removes the row",
+            "Open in Studio navigates to /studio/:id"
+          ],
+          "qa": "Create 3 generations, open /history, search by a word from one script, replay one, download its MP3, open it in Studio, and delete another. Check the empty state on a fresh data dir against the mockup.",
+          "check": "normal",
+          "ui": true,
+          "depends_on": [
+            "T4",
+            "T5",
+            "T23"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S6",
+      "title": "Use it from AI agents, on real engines, and with one command",
+      "description": "The MCP server for Claude Desktop and Claude Code, the real Kokoro, Qwen3-TTS and Whisper adapters with the bench, and the ./start.sh, devserver, Dockerfile and docs (FR-18, FR-19, FR-21, AC-10, AC-11, AC-14, AC-17).",
+      "acceptance": [
+        "AC-10: the MCP list_voices matches REST; generate_speech with wait returns file paths that exist; a clear message is returned when the API is down",
+        "AC-11: importing voiceloom.api never loads torch, mlx, mlx_audio or misaki",
+        "./start.sh starts the API and the worker, opens the UI, and Ctrl+C leaves no processes"
+      ],
+      "tasks": [
+        {
+          "id": "T25",
+          "title": "MCP server (stdio) over the REST API",
+          "description": "A FastMCP stdio server with the six FR-18 tools: list_voices, generate_speech (with wait and timeout_s), get_generation, regenerate_segment, export_generation and list_history. It is an httpx client of VOICELOOM_URL that waits through SSE with a polling fallback, maps errors, and returns a 'Voiceloom is not running' message. The tests use an httpx MockTransport of the REST API plus an in-memory MCP client session round-trip.",
+          "files": [
+            "voiceloom/mcp/__init__.py",
+            "voiceloom/mcp/server.py",
+            "voiceloom/mcp/__main__.py",
+            "tests/test_mcp.py"
+          ],
+          "acceptance": [
+            "test_list_voices_matches_rest",
+            "test_generate_speech_wait_returns_paths: the absolute WAV, MP3 and timings paths are returned",
+            "test_api_down_message",
+            "Six tools are listed with their schemas in the MCP session"
+          ],
+          "qa": "With commands.start running (fake engine), run voiceloom-mcp via the MCP inspector or a stdio client: call list_voices, then generate_speech(wait=true), and check that the returned file paths exist on disk. Stop the API and call list_voices to get the 'not running' message.",
+          "check": "normal",
+          "ui": false,
+          "depends_on": [
+            "T1"
+          ]
+        },
+        {
+          "id": "T26",
+          "title": "Real MLX engine adapters, engine tests and bench",
+          "description": "The Kokoro adapter (load() imports mlx_audio inside, uses the manifest voices), the Qwen3-TTS clone adapter (ref.wav plus ref_text, prepare_voice picks the reference window) and the Whisper transcriber with segment timestamps, with model revisions pinned in config. They are registered in the registry lazily. The task adds tests/engines/test_real_engines.py (-m engine, outside verify), test_import_discipline.py, and scripts/bench.py for RTF, latency and idle RSS.",
+          "files": [
+            "voiceloom/engines/kokoro.py",
+            "voiceloom/engines/qwen3tts.py",
+            "voiceloom/engines/whisper.py",
+            "tests/engines/__init__.py",
+            "tests/engines/test_real_engines.py",
+            "tests/test_import_discipline.py",
+            "scripts/bench.py"
+          ],
+          "acceptance": [
+            "test_import_discipline: after `import voiceloom.api` in a subprocess, torch, mlx, mlx_audio and misaki are not in sys.modules",
+            "The engine tests are deselected by default, so verify stays fake-only",
+            "With -m engine, Kokoro gives non-silent 24 kHz audio for two sentences, and Qwen3 prepares and synthesises from a public-domain clip",
+            "bench.py prints the stock and clone RTF and the idle RSS after unload"
+          ],
+          "qa": "Run `.venv/bin/pytest tests/test_import_discipline.py -q`. On the Mac, the real-engine run and the bench are a manual human step (see the human list).",
+          "check": "normal",
+          "ui": false,
+          "depends_on": [
+            "T3",
+            "T6"
+          ]
+        },
+        {
+          "id": "T27",
+          "title": "Run and ship: devserver, start.sh, Dockerfile, docs",
+          "description": "voiceloom/devserver.py runs the API and the worker as child processes on VOICELOOM_PORT, with VOICELOOM_ENGINES=fake unless already set, for commands.start. voiceloom/api/__main__.py starts uvicorn and warns when the host isn't loopback. start.sh (FR-19) checks the prerequisites, sets up the venv, rebuilds dist when it is stale, writes PID files, waits for health, runs `open`, traps Ctrl+C, restarts the worker if it exits, and only opens the browser if the app is already running. The task also adds the Dockerfile, .dockerignore and docs/gpu-hosting.md, and updates the README (quick start, download size, MCP snippet, API docs link, licences) and the CLAUDE.md architecture folders.",
+          "files": [
+            "voiceloom/devserver.py",
+            "voiceloom/api/__main__.py",
+            "start.sh",
+            "tests/test_devserver.py",
+            "Dockerfile",
+            ".dockerignore",
+            "docs/gpu-hosting.md",
+            "README.md",
+            "CLAUDE.md"
+          ],
+          "acceptance": [
+            "`python -m voiceloom.devserver` serves /api/health on the given port, and SIGTERM stops both children",
+            "A non-loopback VOICELOOM_HOST logs a warning",
+            "start.sh passes `bash -n` and shellcheck-style review, and a second run only opens the browser",
+            "The README shows the Claude Desktop and Claude Code MCP config snippet",
+            "`docker build` reaches the install step (or the Dockerfile lints) with the api and worker entry commands"
+          ],
+          "qa": "Run commands.start with a port: /api/health shows the API ok and the worker alive within 20 s. Kill the devserver and check that `pgrep -f voiceloom` is empty. Run ./start.sh once and check that the browser opens at http://127.0.0.1:7860.",
+          "check": "normal",
+          "ui": false,
+          "depends_on": [
+            "T3"
+          ]
+        }
+      ]
+    }
+  ]
+}
