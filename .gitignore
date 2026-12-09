@@ -12,3 +12,9 @@ venv/
 
 # personal AI-native SDLC settings
 sdlc.yaml
+
+# voiceloom build output and local data
+frontend/dist/
+data/
+*.wav
+!tests/fixtures/**/*.wav
