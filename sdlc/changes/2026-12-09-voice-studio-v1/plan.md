@@ -342,3 +342,9 @@ streams once step 1 is in.
   done; an unknown format is 422. `GET /api/segments/{sid}/audio` lives in `routes_exports.py`: it streams the
   current take (`?take=` is only a cache-buster) and returns 404 for an unknown or deleted segment or one with no
   audio yet. `services.generations._voice_names` is now public as `voice_names`, since exports use it too.
+- 2026-12-10 — T-34 (dev-1): the clone reference window always ends where its text ends. Candidates are runs of whole
+  Whisper segments within `VOICELOOM_CLONE_REF_S` + 1 s. Only a single segment longer than that on its own is trimmed: at
+  the last word that fits if the segment carries word timestamps (`words`), otherwise at a word boundary in proportion
+  to its duration (words assumed evenly spread). A proportional trim scores 0.25 lower, so whole segments win when
+  they give a comparable window. The Whisper adapter does not request word timestamps yet, so in practice the
+  proportional cut applies.
