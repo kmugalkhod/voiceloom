@@ -245,19 +245,47 @@ def test_prepare_voice_transcribes_when_no_transcript(settings, store, blobs, qu
     assert w.manager.loaded_engine == "fake"  # ASR was unloaded for the TTS engine
 
 
-def test_prepare_voice_uses_given_transcript(settings, store, blobs, queue):
+def test_prepare_voice_typed_transcript_still_cuts_a_short_whisper_window(settings, store, blobs, queue):
+    """T-29: a 60 s sample with a typed transcript gives a ~15 s ref.wav whose ref_text is the Whisper words
+    in that window; the typed transcript is kept as metadata only."""
     calls = []
+    asr_text = " ".join(f"Heard sentence number {i} of the sample." for i in range(12))
 
     class CountingASR(FakeTranscriber):
-        def transcribe(self, audio, language=None):  # pragma: no cover - must not run
+        def transcribe(self, audio, language=None):
             calls.append(audio)
             return super().transcribe(audio, language)
 
-    voice = _sample_voice(store, blobs, transcript="The exact words I said.", seconds=12)
+    voice = _sample_voice(store, blobs, transcript="The exact words I typed.", seconds=60)
     queue.enqueue("prepare_voice", {"voice_id": voice["id"]}, priority=PRIORITY_VOICE)
-    make_worker(settings, store, blobs, queue, transcriber=CountingASR()).drain()
+    make_worker(settings, store, blobs, queue, transcriber=CountingASR(text=asr_text)).drain()
     v = store.get_voice(voice["id"])
-    assert calls == [] and v["status"] == "ready" and v["ref_text"] == "The exact words I said."
+    assert len(calls) == 1 and v["status"] == "ready"
+    assert v["transcript"] == "The exact words I typed."
+    ref = sf.info(str(blobs.local_path(f"voices/{voice['id']}/ref.wav")))
+    assert 10 <= ref.duration <= settings.clone_ref_s + 1.05
+    meta = json.loads(blobs.get(f"voices/{voice['id']}/ref.json"))
+    assert meta["end_s"] - meta["start_s"] == pytest.approx(ref.duration, abs=0.01)
+    # ref_text is exactly the Whisper sentences inside the window, not the typed transcript.
+    window = [
+        s.text
+        for s in FakeTranscriber(text=asr_text).transcribe(blobs.local_path(voice["sample_blob"])).segments
+        if s.start_s >= meta["start_s"] - 1e-6 and s.end_s <= meta["end_s"] + 1e-6
+    ]
+    assert v["ref_text"] == meta["ref_text"] == " ".join(window)
+    assert "typed" not in v["ref_text"]
+
+
+def test_pick_reference_window_never_exceeds_target_plus_slack():
+    from voiceloom.engines.base import TranscriptSegment as Seg
+
+    sr = 1000
+    audio = np.full(90 * sr, 0.1, dtype=np.float32)
+    segs = [Seg(start_s=i * 9.0, end_s=i * 9.0 + 8.8, text=f"s{i}") for i in range(10)]
+    start, end, _ = pick_reference_window(segs, audio, sr, target_s=15)
+    assert end - start <= 16.0
+    one_long = [Seg(start_s=0.0, end_s=40.0, text="one long")]
+    assert pick_reference_window(one_long, audio, sr, target_s=15) == (0.0, 16.0, "one long")
 
 
 def test_prepare_voice_failure_marks_voice_failed(settings, store, blobs, queue):
