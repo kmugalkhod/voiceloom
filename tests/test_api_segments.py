@@ -229,3 +229,44 @@ def test_editing_a_cancelled_generation_resumes_it(client, settings, store, blob
     assert drain(settings, store, blobs, queue) == 3
     got = client.get(f"/api/generations/{gen['id']}").json()
     assert got["status"] == "done"
+
+
+# -- segment audio (T-33) --------------------------------------------------------------------------------
+
+
+def test_segment_audio_streams_the_current_take(client, settings, store, blobs, queue, done_gen):
+    import io
+
+    import soundfile as sf
+
+    seg = done_gen["segments"][0]
+    r = client.get(f"/api/segments/{seg['id']}/audio")
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
+    assert "content-disposition" not in r.headers
+    audio, sr = sf.read(io.BytesIO(r.content))
+    assert abs(len(audio) / sr - seg["duration_s"]) < 0.01
+
+    client.post(f"{base(done_gen)}/{seg['id']}/regenerate")
+    assert client.get(f"/api/segments/{seg['id']}/audio?take=1").status_code == 200  # old take until replaced
+    drain(settings, store, blobs, queue)
+    assert client.get(f"/api/segments/{seg['id']}/audio?take=2").status_code == 200
+    assert store.get_segment(seg["id"])["audio_blob"].endswith("-2.wav")
+
+
+def test_segment_audio_404_without_audio_unknown_or_deleted(client, done_gen):
+    queued = client.post("/api/generations", json={"text": "Not yet.", "voice_id": "fake_a"}).json()
+    r = client.get(f"/api/segments/{queued['segments'][0]['id']}/audio")
+    assert r.status_code == 404 and r.json()["error"]["code"] == "not_found"
+    assert client.get(f"/api/segments/{MISSING}/audio").status_code == 404
+    sid = done_gen["segments"][0]["id"]
+    client.delete(f"{base(done_gen)}/{sid}")
+    assert client.get(f"/api/segments/{sid}/audio").status_code == 404
+
+
+def test_segment_audio_non_ulid_422(client):
+    for bad in ("7", "not-a-ulid", "01ARZ3NDEKTSV4RRFFQ69G5FAI"):
+        assert client.get(f"/api/segments/{bad}/audio").status_code == 422
+
+
+def test_voice_preview_route_still_served(client):
+    assert client.get("/api/voices/fake_a/preview").status_code == 202
