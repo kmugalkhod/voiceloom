@@ -1,0 +1,72 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "voiceloom"
+version = "0.1.0"
+description = "Local voice studio: text to speech and voice cloning on your own Mac"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.166,<0.167",
+    "uvicorn[standard]>=0.56,<0.57",
+    "sse-starlette>=3.7,<4",
+    "pydantic-settings>=2.11,<3",
+    "python-multipart>=0.0.20",
+    "python-ulid>=3,<4",
+    "numpy>=2.2,<3",
+    "soundfile>=0.13,<0.14",
+    "pyloudnorm>=0.1.1,<0.2",
+    "httpx>=0.28,<0.29",
+    "mcp>=2,<3",
+    "psutil>=7,<8",
+]
+
+[project.optional-dependencies]
+# Real engines need Python < 3.13 (misaki), see ADR-0003.
+engines = [
+    "mlx-audio==0.6.10; python_version < '3.13'",
+    "mlx>=0.32.4,<0.33; python_version < '3.13'",
+    "misaki==0.9.4; python_version < '3.13'",
+    "spacy>=3.8,<3.9; python_version < '3.13'",
+    "num2words>=0.5.14; python_version < '3.13'",
+    "phonemizer-fork>=3.3; python_version < '3.13'",
+    "espeakng-loader>=0.2; python_version < '3.13'",
+    "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl ; python_version < '3.13'",
+]
+dev = [
+    "pytest>=8.4,<9",
+    "pytest-timeout>=2.3",
+    "ruff>=0.14,<0.15",
+]
+
+[project.scripts]
+voiceloom-api = "voiceloom.api.__main__:main"
+voiceloom-worker = "voiceloom.worker.__main__:main"
+voiceloom-mcp = "voiceloom.mcp.__main__:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["voiceloom"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = [".sdlc", "frontend", "evals"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Path", "fastapi.Query", "fastapi.File", "fastapi.Form"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not engine'"
+markers = [
+    "engine: needs real TTS/ASR models (run manually with -m engine)",
+]
+timeout = 60

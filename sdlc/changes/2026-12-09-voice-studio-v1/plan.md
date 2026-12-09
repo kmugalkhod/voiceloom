@@ -113,6 +113,13 @@ All new.
 The verify setup step (`sdlc.yaml`, set from architecture Q1) installs `.[dev,engines]` into the 3.12 venv. Exact
 versions that fail to resolve get the nearest working release, recorded under Deviations.
 
+**Working pins (T-1, resolved by `uv pip install -e '.[dev,engines]'` on Python 3.12, 2026-12-10).** Every
+constraint above resolved as written, so nothing is a deviation: fastapi 0.166.0 (starlette 1.10.0),
+uvicorn 0.56.0, sse-starlette 3.7.1, pydantic-settings 2.16.4, python-multipart 0.0.34, python-ulid 3.2.1,
+numpy 2.5.5, soundfile 0.13.1, pyloudnorm 0.1.1, httpx 0.28.1, mcp 2.3.0, psutil 7.2.2; engines: mlx-audio 0.6.10,
+mlx 0.32.5, misaki 0.9.4, spacy 3.8.18, num2words 0.5.14, phonemizer-fork 3.3.2, espeakng-loader 0.2.4,
+en_core_web_sm 3.8.0; dev: pytest 8.4.2, pytest-timeout 2.4.0, ruff 0.14.14. `import mlx_audio` works.
+
 ## Order of work
 Each step leaves `python3 .sdlc/bin/sdlc.py verify` green. Steps 2–5 (backend) and 7 (frontend) are independent
 streams once step 1 is in.

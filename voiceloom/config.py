@@ -1,0 +1,111 @@
+"""Settings: every VOICELOOM_* variable from the ARCHITECTURE Configuration table."""
+
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _default_data() -> Path:
+    return Path.home() / "Library" / "Application Support" / "Voiceloom"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="VOICELOOM_", extra="ignore")
+
+    # API
+    host: str = "127.0.0.1"
+    port: int = 7860
+    allowed_hosts: str = ""
+    url: str = "http://127.0.0.1:7860"
+    data: Path = Field(default_factory=_default_data)
+
+    # Backends (NFR-6)
+    metadata_backend: str = "sqlite"
+    blob_backend: str = "local"
+    queue_backend: str = "sqlite"
+
+    # Engines
+    engines: str = "kokoro,qwen3tts"
+    stock_engine: str = "kokoro"
+    clone_engine: str = "qwen3tts"
+    kokoro_model: str = "mlx-community/Kokoro-82M-bf16"
+    kokoro_revision: str = "main"
+    kokoro_langs: str = "a,b"
+    qwen3_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
+    qwen3_revision: str = "main"
+    asr_model: str = "mlx-community/whisper-large-v3-turbo-asr-fp16"
+    asr_revision: str = "main"
+    clone_ref_s: float = 15
+
+    # Worker
+    idle_unload_s: float = 300
+    worker_poll_ms: int = 250
+    heartbeat_s: float = 5
+    worker_alive_s: float = 15
+    worker_nice: int = 10
+    job_max_attempts: int = 2
+    events_retention_h: float = 24
+
+    # SSE
+    sse_poll_ms: int = 200
+    sse_keepalive_s: float = 15
+
+    # Limits
+    max_script_chars: int = 20000
+    segment_max_chars: int = 300
+    max_upload_mb: int = 20
+    sample_min_s: float = 10
+    sample_max_s: float = 90
+
+    # Audio / export
+    target_lufs: float = -20
+    mp3_bitrate: str = "192k"
+    ffmpeg: str = "ffmpeg"
+    ffprobe: str = "ffprobe"
+    min_free_gb: float = 2
+
+    log_level: str = "INFO"
+    python: str = "3.12"
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        extra = [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
+        return ["127.0.0.1", "localhost", *extra]
+
+    @property
+    def engine_list(self) -> list[str]:
+        return [e.strip() for e in self.engines.split(",") if e.strip()]
+
+    @property
+    def is_loopback(self) -> bool:
+        return self.host in LOOPBACK_HOSTS
+
+    @property
+    def db_path(self) -> Path:
+        return self.data / "voiceloom.db"
+
+    @property
+    def blobs_dir(self) -> Path:
+        return self.data / "blobs"
+
+
+def data_dir(settings: Settings) -> Path:
+    """Create the data folder (user-only, 0700) and its subfolders; return it."""
+    root = settings.data.expanduser()
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(root, 0o700)
+    for sub in ("blobs", "run", "logs"):
+        (root / sub).mkdir(exist_ok=True, mode=0o700)
+    return root
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
