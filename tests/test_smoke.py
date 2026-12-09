@@ -42,8 +42,18 @@ def test_new_id_is_valid_ulid():
 
 
 def test_is_valid_id_rejects_non_ulids():
-    for bad in ["", "abc", "../etc/passwd", "0" * 25, "0" * 27, "8" + "0" * 25, "0" * 25 + "U",
-                ids.new_id().lower(), None, 123]:
+    for bad in [
+        "",
+        "abc",
+        "../etc/passwd",
+        "0" * 25,
+        "0" * 27,
+        "8" + "0" * 25,
+        "0" * 25 + "U",
+        ids.new_id().lower(),
+        None,
+        123,
+    ]:
         assert not ids.is_valid_id(bad), bad
 
 
@@ -54,8 +64,14 @@ def test_schema_applies_to_empty_db():
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert names >= TABLES
     indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
-    assert {"ix_jobs_status_priority", "ix_jobs_generation_status", "ix_segments_generation_idx",
-            "ix_events_generation_seq", "ix_generations_created", "ix_voices_kind_deleted"} <= indexes
+    assert {
+        "ix_jobs_status_priority",
+        "ix_jobs_generation_status",
+        "ix_segments_generation_idx",
+        "ix_events_generation_seq",
+        "ix_generations_created",
+        "ix_voices_kind_deleted",
+    } <= indexes
 
 
 def test_interfaces_are_protocols():
