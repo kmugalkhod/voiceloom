@@ -179,12 +179,18 @@ def pick_reference_window(
     return best[1], best[2], best[3]
 
 
+def _voice_deleted(ctx: Context, voice_id: str) -> bool:
+    row = ctx.store.get_voice(voice_id)
+    return row is None or bool(row["deleted_at"])
+
+
 def prepare_voice(ctx: Context, job: Job) -> None:
     store = ctx.store
     voice_id = job["payload"]["voice_id"]
     voice = store.get_voice(voice_id)
     if voice is None or voice["deleted_at"]:
         return
+    prefix = f"voices/{voice_id}"
     try:
         sample = _local_file(ctx, voice["sample_blob"])
         audio, sr = sf.read(str(sample), dtype="float32", always_2d=False)
@@ -202,7 +208,6 @@ def prepare_voice(ctx: Context, job: Job) -> None:
         start, end, ref_text = pick_reference_window(result.segments, audio, sr, ctx.settings.clone_ref_s)
         ref_text = ref_text or heard
         ref = audio[int(start * sr) : int(end * sr)]
-        prefix = f"voices/{voice_id}"
         ctx.blobs.put(f"{prefix}/ref.wav", wav_bytes(ref, sr))
         meta = {"ref_text": ref_text, "language": voice["language"] or "en", "start_s": start, "end_s": end}
         ctx.blobs.put(f"{prefix}/ref.json", json.dumps(meta).encode())
@@ -213,13 +218,29 @@ def prepare_voice(ctx: Context, job: Job) -> None:
                 if extra.is_file():
                     ctx.blobs.put(f"{prefix}/engine/{extra.name}", extra.read_bytes())
     except Exception as exc:
+        if _voice_deleted(ctx, voice_id):  # deleted mid-job (its sample may be gone): just clean up
+            ctx.blobs.delete_prefix(prefix)
+            return
         store.update_voice(voice_id, status="failed", error=_short(exc))
         raise JobError(_short(exc)) from exc
     finally:
         ctx.manager.touch()
-    store.update_voice(
-        voice_id, status="ready", error=None, ref_text=ref_text, transcript=transcript, artifacts_blob=f"{prefix}/"
-    )
+    # The user may have deleted the voice while this job ran. Re-check inside the same transaction that marks
+    # it ready; if it is gone, remove what this job wrote instead (the delete has already removed the rest).
+    with store.transaction():
+        deleted = _voice_deleted(ctx, voice_id)
+        if not deleted:
+            store.update_voice(
+                voice_id,
+                status="ready",
+                error=None,
+                ref_text=ref_text,
+                transcript=transcript,
+                artifacts_blob=f"{prefix}/",
+            )
+    if deleted:
+        log.info("voice %s was deleted during prepare_voice; removing its files", voice_id)
+        ctx.blobs.delete_prefix(prefix)
 
 
 def preview_key(engine: str, voice_id: str) -> str:
@@ -239,6 +260,8 @@ def preview_voice(ctx: Context, job: Job) -> None:
         ctx.manager.touch()
     key = payload.get("blob") or preview_key(engine_name or "default", voice_id.replace(":", "_"))
     ctx.blobs.put(key, wav_bytes(result.audio, result.sample_rate))
+    if is_valid_id(voice_id) and _voice_deleted(ctx, voice_id):
+        ctx.blobs.delete(key)  # the cloned voice was deleted while its preview rendered
 
 
 HANDLERS = {
