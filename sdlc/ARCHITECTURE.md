@@ -321,24 +321,24 @@ Read by `pydantic-settings` (`voiceloom.config.Settings`). Every value can be se
 
 ## Open questions
 
-- [ ] **Python version of the project venv.** The real engines need Python ≤ 3.12 (`misaki` declares
+- [x] **Python version of the project venv.** — decided: (a) one uv-managed Python 3.12 venv — by Kunal Mugalkhod (architecture approved on the board, accepting the recommendations, 2026-12-09) The real engines need Python ≤ 3.12 (`misaki` declares
   `<3.13`). The `sdlc.yaml` setup command uses `python3 -m venv`, which is 3.13 on this Mac.
   - (a) **Recommended:** change the setup command to `uv venv -p 3.12 .venv && uv pip install -p .venv -e ".[dev,engines]"`,
     so one venv on 3.12 is used everywhere.
   - (b) Keep 3.13 for verify and tests (the `engines` extra has a `python_version < "3.13"` marker and is
     skipped), and let `start.sh` build its own 3.12 venv. This means two venvs.
   - (c) Install misaki with `--ignore-requires-python` on 3.13. This is fragile and not recommended.
-- [ ] **Exports in the API instead of a worker `export` job.** The spec's worker handler list includes
+- [x] **Exports in the API instead of a worker `export` job.** — decided: (a) exports built in the API; no worker `export` handler — by Kunal Mugalkhod (architecture approved on the board, accepting the recommendations, 2026-12-09) The spec's worker handler list includes
   `export`. ADR-0006 moves it to the API, because it involves no model and should not wait behind a running
   segment.
   - (a) **Recommended:** accept this, and the plan drops the worker `export` handler.
   - (b) Keep exports as a high-priority worker job, with the API waiting on it.
-- [ ] **Stock voice languages in v1.**
+- [x] **Stock voice languages in v1.** — decided: (a) English only (Kokoro US and UK voices) — by Kunal Mugalkhod (architecture approved on the board, accepting the recommendations, 2026-12-09)
   - (a) **Recommended:** English only (Kokoro `a` and `b`, about 28 voices).
   - (b) Also expose Kokoro's es, fr, it, pt and hi voices, which use espeak-based G2P (lower quality), labelled
     by language.
   - (c) Also add ja and zh, which need the heavy `misaki[ja,zh]` extras.
-- [ ] **Clone model size.** The default is 1.7B Base 8-bit (best similarity).
+- [x] **Clone model size.** — decided: (a) 1.7B Base 8-bit, falling back to 0.6B only if the bench misses RTF 1.5 — by Kunal Mugalkhod (architecture approved on the board, accepting the recommendations, 2026-12-09) The default is 1.7B Base 8-bit (best similarity).
   - (a) **Recommended:** keep the default, and switch to 0.6B only if the bench misses RTF 1.5.
   - (b) Default to 0.6B for speed and lower heat on the fanless Air, with 1.7B as an opt-in.
 
