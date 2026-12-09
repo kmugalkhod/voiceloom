@@ -77,7 +77,7 @@ def resolve_voice_engine(b: Backends, voice_id: str) -> str:
     return engine if sep else b.settings.stock_engine
 
 
-def _voice_names(b: Backends) -> dict[str, tuple[str, bool]]:
+def voice_names(b: Backends) -> dict[str, tuple[str, bool]]:
     """voice id -> (name, deleted) for every stock and cloned voice, deleted ones included."""
     names: dict[str, tuple[str, bool]] = {}
     try:
@@ -228,12 +228,12 @@ def get_row(b: Backends, generation_id: str) -> dict[str, Any]:
 
 def get(b: Backends, generation_id: str) -> dict[str, Any]:
     row = get_row(b, generation_id)
-    return generation_out(row, b.store.list_segments(generation_id), _voice_names(b))
+    return generation_out(row, b.store.list_segments(generation_id), voice_names(b))
 
 
 def list_page(b: Backends, *, page: int = 1, q: str | None = None) -> dict[str, Any]:
     result = b.store.list_generations(q=q, page=page)
-    names = _voice_names(b)
+    names = voice_names(b)
     return {**result, "items": [generation_out(r, None, names) for r in result["items"]]}
 
 
