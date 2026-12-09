@@ -151,3 +151,24 @@ def test_delete_during_prepare_leaves_no_blobs(client, settings, store, blobs, q
     _drain(settings, store, blobs, queue)
     assert all(x["id"] != v["id"] for x in client.get("/api/voices").json())
     assert _voice_blobs(blobs, v["id"]) == [], "blobs written after the voice was deleted"
+
+
+def test_delete_during_engine_prepare_with_transcript_leaves_no_blobs(
+    client, settings, store, blobs, queue, ten_s, monkeypatch
+):
+    """Same race, later in the job: the user deletes while the engine prepares the voice (transcript given)."""
+    from voiceloom.engines.fake import FakeEngine
+
+    v = _clone(client, ten_s, transcript="Hello there, this is my voice.")
+    original = FakeEngine.prepare_voice
+
+    def prepare_then_user_deletes(self, *args, **kwargs):
+        assert client.delete(f"/api/voices/{v['id']}").status_code == 204
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(FakeEngine, "prepare_voice", prepare_then_user_deletes)
+    _drain(settings, store, blobs, queue)
+    assert _voice_blobs(blobs, v["id"]) == []
+    row = store.get_voice(v["id"])
+    assert row["deleted_at"] and row["status"] != "ready"
+    assert all(x["id"] != v["id"] for x in client.get("/api/voices").json())
