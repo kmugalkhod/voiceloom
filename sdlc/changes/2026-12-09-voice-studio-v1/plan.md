@@ -335,3 +335,10 @@ streams once step 1 is in.
 - 2026-12-10 — Repo (dev-1, lead): `.gitattributes` sets `sdlc/changes/*/plan.md merge=union`, so parallel task
   branches that each append a Deviations entry merge without conflicts (git keeps both sides' lines). Check the
   merged plan.md for line order after a merge; union does not resolve edits to the same line.
+- 2026-12-10 — Exports API and segment audio (T-22, T-33, dev-2): `GET /api/generations/{id}/export/{fmt}` (POST
+  is accepted too) calls `build_exports` in the API's threadpool and streams the requested file with
+  `Content-Disposition: attachment` and a filename slugged from the title (ASCII, falling back to
+  `voiceloom-<id>`). 409 `export_not_ready` lists `{segment_id, index, status}` for every segment that is not
+  done; an unknown format is 422. `GET /api/segments/{sid}/audio` lives in `routes_exports.py`: it streams the
+  current take (`?take=` is only a cache-buster) and returns 404 for an unknown or deleted segment or one with no
+  audio yet. `services.generations._voice_names` is now public as `voice_names`, since exports use it too.
