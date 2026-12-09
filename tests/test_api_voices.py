@@ -221,3 +221,21 @@ def test_preview_of_a_preparing_clone_409(client, store):
     v = store.insert_voice(name="Soon", kind="cloned", engine="fake", status="preparing")
     r = client.get(f"/api/voices/{v['id']}/preview")
     assert r.status_code == 409 and r.json()["error"]["code"] == "voice_not_ready"
+
+
+def test_delete_during_preview_leaves_no_preview_blob(client, settings, store, blobs, queue, ten_s, monkeypatch):
+    from voiceloom.engines.fake import FakeEngine
+
+    vid = post_clone(client, ten_s, transcript="Hello there.").json()["id"]
+    run_worker(settings, store, blobs, queue)
+    assert client.get(f"/api/voices/{vid}/preview").status_code == 202
+    original = FakeEngine.synthesize
+
+    def synthesize_then_user_deletes(self, *args, **kwargs):
+        assert client.delete(f"/api/voices/{vid}").status_code == 204
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(FakeEngine, "synthesize", synthesize_then_user_deletes)
+    run_worker(settings, store, blobs, queue)
+    assert not blobs.exists(preview_key("fake", vid))
+    assert not (Path(blobs.root) / "voices" / vid).exists()
