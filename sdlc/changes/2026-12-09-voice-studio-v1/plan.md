@@ -278,3 +278,20 @@ streams once step 1 is in.
   `generation` payload's `total` counts the segments in the snapshot that follows it, and the client uses it to
   drop segments missing from a completed snapshot. The history list response is `{items, page, page_size, total}`.
   The client closes the stream itself on a terminal status and reopens it after an edit (`resume()`).
+- 2026-12-10 — Backend core (T-6, T-11 to T-14, dev-1):
+  - `Transcriber.transcribe` returns `TranscriptResult(text, segments, language)` rather than a bare segment list,
+    so `prepare_voice` gets both.
+  - The `JobQueue` Protocol uses the ADR-0004 method names (`complete`, `fail`, `cancel_for_generation`,
+    `drop_queued_for_segment`, `requeue_orphans(live_ids, max_attempts) -> (requeued, failed_jobs)`, `prune`).
+    `attempts` is counted at claim time, and an orphan fails once `attempts >= VOICELOOM_JOB_MAX_ATTEMPTS`.
+  - `worker_status` gains `rss_mb` (heartbeat RSS). Settings gain `VOICELOOM_ASR_ENGINE` (default `whisper`) plus
+    `VOICELOOM_FAKE_DELAY_S` and `VOICELOOM_FAKE_FAIL_ON_TEXT`, so QA can slow the fake engine or make it fail.
+    With `VOICELOOM_ENGINES=fake`, the worker runs every job, ASR included, on the fake engine.
+  - Voice ids: a ULID is a cloned voice (`voices` row). Anything else is a stock voice id for the job's `engine`
+    (or `VOICELOOM_STOCK_ENGINE`), and `engine:voice` is also accepted. With a user-typed transcript,
+    `prepare_voice` uses the whole normalised sample as the reference; without one it transcribes and picks the
+    window.
+  - The event contract follows the frontend: `segment` events carry `text` on insert or text edit, a deleted
+    segment is `status: "deleted"`, and history returns `{items, page, page_size, total}`. `events` rows have no
+    FK, so `delete_generation` deletes them explicitly.
+  - ruff `line-length` is 120 (was 110), so the SQL strings stay on one line.

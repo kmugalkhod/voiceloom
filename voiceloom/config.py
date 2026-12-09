@@ -42,7 +42,11 @@ class Settings(BaseSettings):
     qwen3_revision: str = "e7dd0585652209fa0d7783659aad4e8a324de11c"
     asr_model: str = "mlx-community/whisper-large-v3-turbo-asr-fp16"
     asr_revision: str = "624c19c9af5603fa73b83bce14d4aeea96156d18"
+    asr_engine: str = "whisper"
     clone_ref_s: float = 15
+    # Fake engine knobs (tests and QA with VOICELOOM_ENGINES=fake)
+    fake_delay_s: float = 0
+    fake_fail_on_text: str = ""
 
     # Worker
     idle_unload_s: float = 300

@@ -97,9 +97,7 @@ def test_schema_idempotent_and_constraints_enforced():
     apply_schema(conn)  # second apply is a no-op
     now = "2026-12-10T00:00:00+00:00"
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute(
-            "INSERT INTO voices (id, name, kind, engine, created_at) VALUES ('a','n','bogus','e',?)", (now,)
-        )
+        conn.execute("INSERT INTO voices (id, name, kind, engine, created_at) VALUES ('a','n','bogus','e',?)", (now,))
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO worker_status (singleton, worker_id, last_seen) VALUES (2, 'w', ?)", (now,))
     conn.execute(
@@ -108,8 +106,7 @@ def test_schema_idempotent_and_constraints_enforced():
         (now, now),
     )
     conn.execute(
-        "INSERT INTO segments (id, generation_id, idx, text, status, updated_at)"
-        " VALUES ('s','g',1.0,'t','queued',?)",
+        "INSERT INTO segments (id, generation_id, idx, text, status, updated_at) VALUES ('s','g',1.0,'t','queued',?)",
         (now,),
     )
     conn.execute("DELETE FROM generations WHERE id='g'")

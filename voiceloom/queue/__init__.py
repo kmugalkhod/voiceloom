@@ -6,6 +6,11 @@ from typing import Any, Protocol, runtime_checkable
 
 Job = dict[str, Any]
 
+# Claim order is priority ASC: lower runs first.
+PRIORITY_VOICE = 10  # prepare_voice, preview_voice
+PRIORITY_INTERACTIVE = 20  # segment edit, regenerate, insert
+PRIORITY_BULK = 30  # generation segments
+
 
 @runtime_checkable
 class JobQueue(Protocol):
@@ -14,30 +19,38 @@ class JobQueue(Protocol):
         kind: str,
         payload: dict[str, Any],
         *,
-        priority: int = 0,
+        priority: int = PRIORITY_BULK,
         engine: str | None = None,
         generation_id: str | None = None,
         segment_id: str | None = None,
     ) -> str:
-        """Add a `queued` job and return its id."""
+        """Add a `queued` job and return its id (joins the caller's open transaction, if any)."""
         ...
 
-    def claim(self, worker_id: str) -> Job | None:
-        """Atomically move the next queued job to `running` for this worker, or return None."""
+    def claim(self, worker_id: str, loaded_engine: str | None = None) -> Job | None:
+        """Atomically move the next queued job to `running`, preferring the loaded engine at equal priority."""
         ...
 
-    def finish(self, job_id: str, *, error: str | None = None) -> None:
-        """Mark a running job `done` (or `failed` when error is given)."""
-        ...
+    def complete(self, job_id: str) -> None: ...
 
-    def cancel_generation(self, generation_id: str) -> int:
+    def fail(self, job_id: str, error: str) -> None: ...
+
+    def cancel_for_generation(self, generation_id: str) -> int:
         """Cancel the queued jobs of a generation and return how many were cancelled."""
         ...
 
-    def requeue_orphans(self, alive_worker_ids: set[str], max_attempts: int) -> int:
-        """Re-queue running jobs whose worker is gone; fail those out of attempts."""
+    def drop_queued_for_segment(self, segment_id: str) -> int:
+        """Cancel queued jobs for one segment (before re-enqueueing it after an edit)."""
+        ...
+
+    def requeue_orphans(self, live_worker_ids: set[str], max_attempts: int) -> tuple[int, list[Job]]:
+        """Re-queue running jobs of dead workers; fail those out of attempts. Returns (requeued, failed jobs)."""
         ...
 
     def depth(self) -> int:
         """Number of `queued` jobs."""
+        ...
+
+    def prune(self, older_than_days: float = 7) -> int:
+        """Delete finished jobs older than this."""
         ...
