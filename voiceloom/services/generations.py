@@ -68,6 +68,15 @@ def resolve_voice(b: Backends, voice_id: str) -> VoiceRef:
     return VoiceRef(voice_id, engine, match.name)
 
 
+def resolve_voice_engine(b: Backends, voice_id: str) -> str:
+    """The engine of an existing generation's voice (no readiness check: the worker reports a deleted voice)."""
+    if is_valid_id(voice_id):
+        row = b.store.get_voice(voice_id)
+        return row["engine"] if row else b.settings.clone_engine
+    engine, sep, _ = voice_id.partition(":")
+    return engine if sep else b.settings.stock_engine
+
+
 def _voice_names(b: Backends) -> dict[str, tuple[str, bool]]:
     """voice id -> (name, deleted) for every stock and cloned voice, deleted ones included."""
     names: dict[str, tuple[str, bool]] = {}
