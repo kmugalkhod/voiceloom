@@ -272,3 +272,9 @@ streams once step 1 is in.
   Added `@types/react@^19.2` and `@types/react-dom@^19.2` (needed for `tsc`, omitted from the list). One
   `tsconfig.json` (noEmit, covers `src` and `vite.config.ts`) instead of the generator's app/node split; the
   generator's oxlint is replaced by the planned eslint flat config; build is `tsc --noEmit && vite build`.
+- 2026-12-10 — Frontend API client (T-18): the UI's SSE contract assumptions, which the backend `api/sse.py` and
+  services should match. A `segment` event payload is `{segment_id, idx, status, take, duration_s, error}` plus an
+  optional `text` for inserted or edited segments; a deleted segment is sent as `status: "deleted"`. The
+  `generation` payload's `total` counts the segments in the snapshot that follows it, and the client uses it to
+  drop segments missing from a completed snapshot. The history list response is `{items, page, page_size, total}`.
+  The client closes the stream itself on a terminal status and reopens it after an edit (`resume()`).
