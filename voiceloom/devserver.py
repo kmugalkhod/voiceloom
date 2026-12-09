@@ -4,7 +4,8 @@
 
 - Uses the fake engines unless VOICELOOM_ENGINES is set, so no model is ever downloaded.
 - Keeps its data in `./data` (gitignored) unless VOICELOOM_DATA is set, never in the user's real library.
-- Serves the built UI from `frontend/dist` when it exists.
+- Builds the UI (`npm --prefix frontend run build`) when `frontend/dist` is missing or older than the sources,
+  then serves it. `VOICELOOM_DEV_SKIP_BUILD=1` skips the build.
 - Starts `python -m voiceloom.worker` as a child process once that module exists, and stops it on exit.
 
 While the build is young, some backends may not exist yet. The dev server then falls back to placeholder
@@ -100,6 +101,27 @@ def build_backends(settings: Settings) -> tuple[Any, Any, Any, list[str]]:
     return store, blobs, queue, missing
 
 
+def ui_stale(root: Path = REPO_ROOT) -> bool:
+    """True when frontend/dist is missing or any UI source is newer than the built index.html."""
+    index = root / "frontend" / "dist" / "index.html"
+    if not index.is_file():
+        return True
+    built = index.stat().st_mtime
+    sources = [root / "frontend" / "index.html", *(root / "frontend" / "src").rglob("*")]
+    return any(p.is_file() and p.stat().st_mtime > built for p in sources)
+
+
+def ensure_ui(root: Path = REPO_ROOT) -> None:
+    """Build the UI before the app starts, so / and /studio serve the shell. A failed build raises."""
+    if os.environ.get("VOICELOOM_DEV_SKIP_BUILD") == "1" or not ui_stale(root):
+        return
+    if not (root / "frontend" / "node_modules").is_dir():
+        log.warning("dev server: frontend/node_modules is missing; run setup to build the UI")
+        return
+    log.info("dev server: building the UI (npm --prefix frontend run build)")
+    subprocess.run(["npm", "--prefix", str(root / "frontend"), "run", "build"], check=True, cwd=root)
+
+
 def build_app(settings: Settings | None = None):
     from voiceloom.api.app import create_app
 
@@ -136,8 +158,7 @@ def main() -> None:
     env = dev_env()
     os.environ.update({k: v for k, v in env.items() if k.startswith("VOICELOOM_")})
     settings = Settings()
-    if not (REPO_ROOT / "frontend" / "dist" / "index.html").is_file():
-        log.warning("dev server: frontend/dist is missing; run `npm --prefix frontend run build` for the UI")
+    ensure_ui()
     app = build_app(settings)
     worker = start_worker(env)
     log.info("dev server: http://%s:%s (data in %s)", settings.host, settings.port, settings.data)

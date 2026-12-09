@@ -54,7 +54,12 @@ def _free_port() -> int:
 
 def test_module_starts_and_answers_health(tmp_path):
     port = _free_port()
-    env = {**os.environ, "VOICELOOM_PORT": str(port), "VOICELOOM_DATA": str(tmp_path / "data")}
+    env = {
+        **os.environ,
+        "VOICELOOM_PORT": str(port),
+        "VOICELOOM_DATA": str(tmp_path / "data"),
+        "VOICELOOM_DEV_SKIP_BUILD": "1",
+    }
     proc = subprocess.Popen(
         [sys.executable, "-m", "voiceloom.devserver"],
         env=env,
@@ -77,3 +82,63 @@ def test_module_starts_and_answers_health(tmp_path):
     finally:
         devserver.stop_process(proc)
     assert proc.returncode is not None
+
+
+def _make_frontend(root: Path) -> Path:
+    src = root / "frontend" / "src"
+    src.mkdir(parents=True)
+    (root / "frontend" / "index.html").write_text("<!doctype html>")
+    (src / "main.tsx").write_text("export {}")
+    return src
+
+
+def _write_dist(root: Path, mtime: float) -> None:
+    index = root / "frontend" / "dist" / "index.html"
+    index.parent.mkdir(parents=True, exist_ok=True)
+    index.write_text("<!doctype html>")
+    os.utime(index, (mtime, mtime))
+
+
+def test_ui_stale_tracks_dist_against_sources(tmp_path):
+    src = _make_frontend(tmp_path)
+    assert devserver.ui_stale(tmp_path) is True  # no dist yet
+    now = time.time()
+    for p in (tmp_path / "frontend" / "index.html", src / "main.tsx"):
+        os.utime(p, (now - 100, now - 100))
+    _write_dist(tmp_path, now - 10)
+    assert devserver.ui_stale(tmp_path) is False
+    os.utime(src / "main.tsx", (now, now))  # a source edited after the build
+    assert devserver.ui_stale(tmp_path) is True
+
+
+def _record_runs(monkeypatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(devserver.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    return calls
+
+
+def test_ensure_ui_builds_once_when_stale(tmp_path, monkeypatch):
+    monkeypatch.delenv("VOICELOOM_DEV_SKIP_BUILD", raising=False)
+    _make_frontend(tmp_path)
+    (tmp_path / "frontend" / "node_modules").mkdir()
+    calls = _record_runs(monkeypatch)
+    devserver.ensure_ui(tmp_path)
+    assert calls == [["npm", "--prefix", str(tmp_path / "frontend"), "run", "build"]]
+
+
+def test_ensure_ui_skips_when_fresh_or_disabled(tmp_path, monkeypatch):
+    monkeypatch.delenv("VOICELOOM_DEV_SKIP_BUILD", raising=False)
+    src = _make_frontend(tmp_path)
+    (tmp_path / "frontend" / "node_modules").mkdir()
+    now = time.time()
+    for p in (tmp_path / "frontend" / "index.html", src / "main.tsx"):
+        os.utime(p, (now - 100, now - 100))
+    _write_dist(tmp_path, now)
+    calls = _record_runs(monkeypatch)
+    devserver.ensure_ui(tmp_path)
+    assert calls == []
+
+    os.utime(src / "main.tsx", (now + 5, now + 5))  # stale again, but the build is switched off
+    monkeypatch.setenv("VOICELOOM_DEV_SKIP_BUILD", "1")
+    devserver.ensure_ui(tmp_path)
+    assert calls == []

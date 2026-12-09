@@ -291,3 +291,6 @@ streams once step 1 is in.
   data defaults to the repo's gitignored `data/`. Until `store/sqlite.py`, `store/blobs.py` and `queue/sqlite.py`
   exist it uses placeholder backends (no heartbeat, empty queue), so health truthfully reports the worker
   offline. The placeholders are dropped automatically as those modules land. Test: `tests/test_devserver.py`.
+  T-30: before the app starts it builds `frontend/dist` (`npm --prefix frontend run build`) when the build is
+  missing or older than `frontend/index.html` or `frontend/src`; a failed build stops the start;
+  `VOICELOOM_DEV_SKIP_BUILD=1` skips it.
