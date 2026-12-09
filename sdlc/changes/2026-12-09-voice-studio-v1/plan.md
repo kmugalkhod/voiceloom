@@ -299,3 +299,9 @@ streams once step 1 is in.
   segments inside the window; the typed transcript is kept only as the voice's `transcript` metadata. Why: Qwen3-TTS
   reads the whole reference before every sentence, so a 90 s reference would break the NFR-3 clone RTF target.
 - T-27: devserver lives in T-28 (T-4 branch); start.sh uses voiceloom.api + voiceloom.worker directly
+- 2026-12-10 — T-34 (dev-1): the clone reference window always ends where its text ends. Candidates are runs of whole
+  Whisper segments within `VOICELOOM_CLONE_REF_S` + 1 s. Only a single segment longer than that on its own is trimmed: at
+  the last word that fits if the segment carries word timestamps (`words`), otherwise at a word boundary in proportion
+  to its duration (words assumed evenly spread). A proportional trim scores 0.25 lower, so whole segments win when
+  they give a comparable window. The Whisper adapter does not request word timestamps yet, so in practice the
+  proportional cut applies.
