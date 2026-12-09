@@ -298,3 +298,4 @@ streams once step 1 is in.
   about `VOICELOOM_CLONE_REF_S` (at most +1 s), even when the user typed a transcript. `ref_text` comes from the Whisper
   segments inside the window; the typed transcript is kept only as the voice's `transcript` metadata. Why: Qwen3-TTS
   reads the whole reference before every sentence, so a 90 s reference would break the NFR-3 clone RTF target.
+- T-27: devserver lives in T-28 (T-4 branch); start.sh uses voiceloom.api + voiceloom.worker directly
