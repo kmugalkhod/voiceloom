@@ -295,3 +295,4 @@ streams once step 1 is in.
     segment is `status: "deleted"`, and history returns `{items, page, page_size, total}`. `events` rows have no
     FK, so `delete_generation` deletes them explicitly.
   - ruff `line-length` is 120 (was 110), so the SQL strings stay on one line.
+- T-27: devserver lives in T-28 (T-4 branch); start.sh uses voiceloom.api + voiceloom.worker directly
