@@ -36,9 +36,19 @@ def _send(b: Backends, f: svc.BlobFile, *, download: bool) -> Response:
     return StreamingResponse(b.blobs.open(f.key), media_type=f.media_type, headers=headers)
 
 
-@router.api_route("/generations/{generation_id}/export/{fmt}", methods=["GET", "POST"], response_model=None)
+@router.get("/generations/{generation_id}/export/{fmt}", response_model=None)
 def export_generation(generation_id: IdPath, fmt: ExportFormat, b: Backends = Depends(backends)) -> Response:
     return _send(b, svc.export(b, generation_id, fmt), download=True)
+
+
+router.add_api_route(
+    "/generations/{generation_id}/export/{fmt}",
+    export_generation,
+    methods=["POST"],
+    response_model=None,
+    name="export_generation_post",
+    operation_id="export_generation_post",
+)
 
 
 @router.get("/segments/{segment_id}/audio", response_model=None)
