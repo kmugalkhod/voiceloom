@@ -47,9 +47,7 @@ def _local_input(path: str | os.PathLike[str]) -> Path:
 
 def _run(cmd: list[str], timeout_s: float, what: str) -> bytes:
     try:
-        proc = subprocess.run(
-            cmd, capture_output=True, timeout=timeout_s, stdin=subprocess.DEVNULL, check=False
-        )
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout_s, stdin=subprocess.DEVNULL, check=False)
     except FileNotFoundError as exc:
         raise AppError("ffmpeg_missing", f"{cmd[0]} is not installed.", 500) from exc
     except subprocess.TimeoutExpired as exc:

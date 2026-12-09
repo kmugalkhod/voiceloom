@@ -61,9 +61,7 @@ def is_clipped(audio: np.ndarray) -> bool:
     return float(np.mean(np.abs(audio) >= CLIP_LEVEL)) > CLIP_MAX_FRACTION
 
 
-def normalise_loudness(
-    audio: np.ndarray, sample_rate: int, target_lufs: float
-) -> tuple[np.ndarray, float, float]:
+def normalise_loudness(audio: np.ndarray, sample_rate: int, target_lufs: float) -> tuple[np.ndarray, float, float]:
     meter = pyln.Meter(sample_rate)
     data = audio.astype(np.float64)
     before = float(meter.integrated_loudness(data))
@@ -100,13 +98,9 @@ def prepare_sample(path: str | os.PathLike[str], settings: Settings) -> Prepared
     if trimmed.size == 0:
         raise _reject("silent", "The sample is silent.")
     if duration < settings.sample_min_s:
-        raise _reject(
-            "too_short", f"The sample must be at least {settings.sample_min_s:g} s.", duration_s=duration
-        )
+        raise _reject("too_short", f"The sample must be at least {settings.sample_min_s:g} s.", duration_s=duration)
     if duration > settings.sample_max_s or info.duration_s > cap:
-        raise _reject(
-            "too_long", f"The sample must be at most {settings.sample_max_s:g} s.", duration_s=duration
-        )
+        raise _reject("too_long", f"The sample must be at most {settings.sample_max_s:g} s.", duration_s=duration)
     normalised, before, after = normalise_loudness(trimmed, sr, settings.target_lufs)
     return PreparedSample(
         audio=normalised,

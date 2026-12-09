@@ -1,0 +1,395 @@
+"""Worker: engine manager, handlers and runner (AC-5, AC-12, AC-13, FR-4 prepare_voice)."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+import pytest
+import soundfile as sf
+from fixtures.make_fixtures import voice_like
+
+from voiceloom.audio.io import wav_bytes
+from voiceloom.engines.fake import FakeEngine, FakeTranscriber
+from voiceloom.queue import PRIORITY_VOICE
+from voiceloom.store.sqlite import SqliteMetadataStore
+from voiceloom.worker.handlers import pick_reference_window
+from voiceloom.worker.manager import EngineManager, EngineUnavailable
+from voiceloom.worker.runner import Worker
+
+TEXTS = ["One.", "Two two.", "Three three three.", "Four four.", "Five."]
+
+
+class Recorder:
+    """Engine factory that records load/unload order and hands out FakeEngines."""
+
+    def __init__(self, **engine_kwargs):
+        self.engine_kwargs = engine_kwargs
+        self.log: list[str] = []
+        self.engines: dict[str, FakeEngine] = {}
+
+    def __call__(self, name):
+        rec = self
+
+        class Tracked(FakeEngine):
+            def load(self):
+                rec.log.append(f"load {name}")
+                super().load()
+
+            def unload(self):
+                rec.log.append(f"unload {name}")
+                super().unload()
+
+        engine = Tracked(**self.engine_kwargs)
+        self.engines[name] = engine
+        return engine
+
+
+def make_worker(settings, store, blobs, queue, *, factory=None, transcriber=None, **kw):
+    manager = EngineManager(
+        settings,
+        engine_factory=factory or Recorder(),
+        transcriber_factory=(lambda name: transcriber) if transcriber else None,
+    )
+    return Worker(settings, store, blobs, queue, manager=manager, worker_id="w-test", **kw)
+
+
+def enqueue_generation(store, queue, texts=TEXTS, voice_id="fake_a"):
+    gen, segs = store.insert_generation(text=" ".join(texts), voice_id=voice_id, segments=list(texts))
+    for s in segs:
+        queue.enqueue(
+            "generate_segment",
+            {"generation_id": gen["id"], "segment_id": s["id"], "rev": s["rev"]},
+            engine="fake",
+            generation_id=gen["id"],
+            segment_id=s["id"],
+        )
+    return gen, segs
+
+
+def test_generation_runs_every_segment_to_done(settings, store, blobs, queue):
+    gen, segs = enqueue_generation(store, queue)
+    w = make_worker(settings, store, blobs, queue)
+    assert w.drain() == 5
+    done = store.list_segments(gen["id"])
+    assert [s["status"] for s in done] == ["done"] * 5
+    assert all(s["take"] == 1 and s["duration_s"] > 0 and blobs.exists(s["audio_blob"]) for s in done)
+    assert done[0]["duration_s"] < done[2]["duration_s"]
+    info = sf.info(str(blobs.local_path(done[0]["audio_blob"])))
+    assert (info.samplerate, info.channels, info.subtype) == (24000, 1, "PCM_16")
+    assert store.get_generation(gen["id"])["status"] == "done"
+    evs = store.events_after(gen["id"])
+    statuses = [(e["payload"]["segment_id"], e["payload"]["status"]) for e in evs if e["type"] == "segment"]
+    assert [st for sid, st in statuses if sid == segs[0]["id"]] == ["queued", "generating", "done"]
+    assert evs[-1]["payload"]["status"] == "done"
+    assert queue.depth() == 0
+
+
+def test_failure_isolated_partial(settings, store, blobs, queue):
+    gen, segs = enqueue_generation(store, queue)
+    w = make_worker(settings, store, blobs, queue, factory=Recorder(fail_on_index=2))  # 0-based: the 3rd segment
+    w.drain()
+    result = store.list_segments(gen["id"])
+    assert [s["status"] for s in result] == ["done", "done", "failed", "done", "done"]
+    assert result[2]["error"] and result[2]["audio_blob"] is None
+    assert store.get_generation(gen["id"])["status"] == "partial"
+    failed_jobs = store.fetch_all("SELECT * FROM jobs WHERE status = 'failed'")
+    assert [j["segment_id"] for j in failed_jobs] == [segs[2]["id"]]
+
+
+def test_stale_rev_result_discarded(settings, store, blobs, queue):
+    gen, segs = enqueue_generation(store, queue, texts=["Original text."])
+    sid = segs[0]["id"]
+
+    class EditDuringSynth(FakeEngine):
+        def synthesize(self, text, voice, *, speed=1.0):
+            out = super().synthesize(text, voice, speed=speed)
+            store.update_segment(sid, text="Edited text.", rev=2, status="queued")  # the API edits meanwhile
+            return out
+
+    w = make_worker(settings, store, blobs, queue, factory=lambda name: EditDuringSynth())
+    w.drain()
+    seg = store.get_segment(sid)
+    assert (seg["status"], seg["rev"], seg["take"], seg["audio_blob"]) == ("queued", 2, 0, None)
+    assert not list(blobs.root.rglob("*.wav"))  # the stale take was deleted
+    # a job carrying an old rev is dropped without touching the segment
+    queue.enqueue("generate_segment", {"segment_id": sid, "rev": 1}, engine="fake", segment_id=sid)
+    w.drain()
+    assert store.get_segment(sid)["status"] == "queued"
+
+
+def test_regenerate_replaces_old_take(settings, store, blobs, queue):
+    gen, segs = enqueue_generation(store, queue, texts=["Once."])
+    w = make_worker(settings, store, blobs, queue)
+    w.drain()
+    first = store.get_segment(segs[0]["id"])["audio_blob"]
+    seg = store.update_segment(segs[0]["id"], rev=2, status="queued")
+    queue.enqueue("generate_segment", {"segment_id": seg["id"], "rev": 2}, engine="fake", segment_id=seg["id"])
+    w.drain()
+    seg = store.get_segment(seg["id"])
+    assert seg["take"] == 2 and seg["audio_blob"] != first
+    assert blobs.exists(seg["audio_blob"]) and not blobs.exists(first)
+
+
+def test_cancelled_generation_skips_and_abandons(settings, store, blobs, queue):
+    gen, segs = enqueue_generation(store, queue, texts=["A.", "B."])
+
+    class CancelDuringSynth(FakeEngine):
+        def synthesize(self, text, voice, *, speed=1.0):
+            out = super().synthesize(text, voice, speed=speed)
+            store.update_generation(gen["id"], status="cancelled")
+            queue.cancel_for_generation(gen["id"])
+            return out
+
+    w = make_worker(settings, store, blobs, queue, factory=lambda name: CancelDuringSynth())
+    w.drain()
+    assert store.get_generation(gen["id"])["status"] == "cancelled"
+    assert [s["status"] for s in store.list_segments(gen["id"])] == ["queued", "queued"]
+    assert not list(blobs.root.rglob("*.wav"))
+
+
+def test_idle_unload_after_timeout(settings, store, blobs, queue, client):
+    clock = [1000.0]
+    s = settings.model_copy(update={"idle_unload_s": 300})
+    rec = Recorder()
+    manager = EngineManager(s, engine_factory=rec, clock=lambda: clock[0])
+    w = Worker(s, store, blobs, queue, manager=manager, worker_id="w-idle")
+    enqueue_generation(store, queue, texts=["Hi."])
+    w.drain()
+    assert manager.loaded_engine == "fake"
+    w.heartbeat()
+    assert client.get("/api/health").json()["loaded_engine"] == "fake"
+    clock[0] += 299
+    assert not manager.maybe_unload_idle()
+    clock[0] += 2
+    assert manager.maybe_unload_idle()
+    assert manager.loaded_engine is None and rec.engines["fake"].unload_count == 1
+    assert store.worker_status()["loaded_engine"] is None  # the unload wrote a heartbeat
+    assert client.get("/api/health").json()["loaded_engine"] is None
+
+
+def test_engine_switch_unloads_first(settings):
+    s = settings.model_copy(update={"engines": "fake,kokoro,qwen3tts"})
+    rec = Recorder()
+    asr_log = []
+
+    class TrackedASR(FakeTranscriber):
+        def load(self):
+            asr_log.append("load asr")
+            rec.log.append("load asr")
+
+        def unload(self):
+            rec.log.append("unload asr")
+
+    m = EngineManager(s, engine_factory=rec, transcriber_factory=lambda n: TrackedASR())
+    m.tts("kokoro")
+    m.tts("kokoro")  # already loaded: no reload
+    m.tts("qwen3tts")
+    m.transcriber()
+    m.tts("kokoro")
+    assert rec.log == [
+        "load kokoro",
+        "unload kokoro",
+        "load qwen3tts",
+        "unload qwen3tts",
+        "load asr",
+        "unload asr",
+        "load kokoro",
+    ]
+    assert m.loaded_engine == "kokoro"
+
+
+def test_disabled_engine_is_refused_unless_fake(settings):
+    m = EngineManager(settings.model_copy(update={"engines": "kokoro"}), engine_factory=Recorder())
+    with pytest.raises(EngineUnavailable):
+        m.tts("qwen3tts")
+    fake_only = EngineManager(settings, engine_factory=Recorder())
+    assert fake_only.resolve_tts("kokoro") == "fake"  # VOICELOOM_ENGINES=fake runs everything on fake
+
+
+def _sample_voice(store, blobs, transcript=None, seconds=30.0):
+    voice = store.insert_voice(name="Me", kind="cloned", engine="fake", language="en", transcript=transcript)
+    key = f"voices/{voice['id']}/sample.wav"
+    blobs.put(key, wav_bytes(voice_like(seconds, sr=24000), 24000))
+    return store.update_voice(voice["id"], sample_blob=key)
+
+
+def test_prepare_voice_transcribes_when_no_transcript(settings, store, blobs, queue):
+    calls = []
+
+    class CountingASR(FakeTranscriber):
+        def transcribe(self, audio, language=None):
+            calls.append(audio)
+            return super().transcribe(audio, language)
+
+    voice = _sample_voice(store, blobs)
+    queue.enqueue("prepare_voice", {"voice_id": voice["id"]}, priority=PRIORITY_VOICE, engine="fake")
+    w = make_worker(settings, store, blobs, queue, transcriber=CountingASR())
+    w.drain()
+    v = store.get_voice(voice["id"])
+    assert len(calls) == 1
+    assert v["status"] == "ready" and v["error"] is None
+    assert v["transcript"].startswith("This is a fake transcript") and v["ref_text"]
+    assert v["artifacts_blob"] == f"voices/{voice['id']}/"
+    ref = sf.info(str(blobs.local_path(f"voices/{voice['id']}/ref.wav")))
+    assert ref.samplerate == 24000 and 5 <= ref.duration <= 30
+    meta = json.loads(blobs.get(f"voices/{voice['id']}/ref.json"))
+    assert meta["ref_text"] == v["ref_text"]
+    assert blobs.exists(f"voices/{voice['id']}/engine/ref.json")  # the engine's own artifacts
+    assert w.manager.loaded_engine == "fake"  # ASR was unloaded for the TTS engine
+
+
+def test_prepare_voice_uses_given_transcript(settings, store, blobs, queue):
+    calls = []
+
+    class CountingASR(FakeTranscriber):
+        def transcribe(self, audio, language=None):  # pragma: no cover - must not run
+            calls.append(audio)
+            return super().transcribe(audio, language)
+
+    voice = _sample_voice(store, blobs, transcript="The exact words I said.", seconds=12)
+    queue.enqueue("prepare_voice", {"voice_id": voice["id"]}, priority=PRIORITY_VOICE)
+    make_worker(settings, store, blobs, queue, transcriber=CountingASR()).drain()
+    v = store.get_voice(voice["id"])
+    assert calls == [] and v["status"] == "ready" and v["ref_text"] == "The exact words I said."
+
+
+def test_prepare_voice_failure_marks_voice_failed(settings, store, blobs, queue):
+    voice = store.insert_voice(name="Bad", kind="cloned", engine="fake", sample_blob="voices/missing/sample.wav")
+    jid = queue.enqueue("prepare_voice", {"voice_id": voice["id"]}, priority=PRIORITY_VOICE)
+    make_worker(settings, store, blobs, queue).drain()
+    assert store.get_voice(voice["id"])["status"] == "failed"
+    assert queue.get(jid)["status"] == "failed"
+
+
+def test_cloned_voice_generation_uses_reference(settings, store, blobs, queue):
+    seen = []
+
+    class SeeVoice(FakeEngine):
+        def synthesize(self, text, voice, *, speed=1.0):
+            seen.append(voice)
+            return super().synthesize(text, voice, speed=speed)
+
+    voice = _sample_voice(store, blobs, transcript="Words.", seconds=12)
+    queue.enqueue("prepare_voice", {"voice_id": voice["id"]}, priority=PRIORITY_VOICE)
+    gen, _ = enqueue_generation(store, queue, texts=["Cloned speech."], voice_id=voice["id"])
+    make_worker(settings, store, blobs, queue, factory=lambda n: SeeVoice()).drain()
+    assert store.get_generation(gen["id"])["status"] == "done"
+    assert (seen[0] / "ref.wav").is_file()
+
+
+def test_preview_voice_writes_blob(settings, store, blobs, queue):
+    queue.enqueue("preview_voice", {"voice_id": "fake_a", "engine": "fake"}, priority=PRIORITY_VOICE)
+    make_worker(settings, store, blobs, queue).drain()
+    assert sf.info(str(blobs.local_path("previews/fake/fake_a.wav"))).duration > 1
+
+
+def test_pick_reference_window_prefers_target_length():
+    from voiceloom.engines.base import TranscriptSegment as Seg
+
+    sr = 1000
+    audio = np.full(60 * sr, 0.1, dtype=np.float32)
+    segs = [Seg(start_s=i * 5.0, end_s=i * 5.0 + 4.5, text=f"s{i}") for i in range(12)]
+    start, end, text = pick_reference_window(segs, audio, sr, target_s=15)
+    assert 12 <= end - start <= 18
+    assert text.startswith("s") and len(text.split()) >= 3
+    assert pick_reference_window([], audio, sr, 15) == (0.0, 15, "")
+
+
+def test_heartbeat_updates_worker_status(settings, store, blobs, queue):
+    s = settings.model_copy(update={"heartbeat_s": 0.05})
+    w = make_worker(s, store, blobs, queue)
+    w.start_heartbeat()
+    first = store.worker_status()
+    assert first["worker_id"] == "w-test" and first["pid"] == os.getpid() and first["state"] == "idle"
+    assert first["rss_mb"] and first["rss_mb"] > 10
+    time.sleep(0.2)
+    w.stop_event.set()
+    assert store.worker_status()["last_seen"] > first["last_seen"]
+
+
+def test_orphan_requeued_at_start_then_finishes(settings, store, blobs, queue):
+    gen, segs = enqueue_generation(store, queue, texts=["Crash me."])
+    store.write_heartbeat(
+        worker_id="w-dead", pid=999_999, state="generating", loaded_engine="fake", current_job_id=None
+    )
+    queue.claim("w-dead", "fake")
+    store.update_segment(segs[0]["id"], status="generating")
+    w = make_worker(settings, store, blobs, queue)
+    assert w.recover() == (1, 0)
+    w.drain()
+    assert store.get_segment(segs[0]["id"])["status"] == "done"
+    assert store.get_generation(gen["id"])["status"] == "done"
+
+
+def test_orphan_out_of_attempts_fails_segment(settings, store, blobs, queue):
+    gen, segs = enqueue_generation(store, queue, texts=["Crash me twice."])
+    for dead in ("w-dead-1", "w-dead-2"):
+        queue.claim(dead, "fake")
+        if dead == "w-dead-1":
+            queue.requeue_orphans(set(), settings.job_max_attempts)
+    w = make_worker(settings, store, blobs, queue)
+    assert w.recover() == (0, 1)
+    seg = store.get_segment(segs[0]["id"])
+    assert seg["status"] == "failed" and seg["error"]
+    assert store.get_generation(gen["id"])["status"] == "failed"
+
+
+def test_live_other_worker_jobs_not_requeued(settings, store, blobs, queue):
+    enqueue_generation(store, queue, texts=["Busy."])
+    store.write_heartbeat(worker_id="w-other", pid=os.getppid(), state="generating", loaded_engine="fake",
+                          current_job_id=None)  # fmt: skip
+    queue.claim("w-other", "fake")
+    assert make_worker(settings, store, blobs, queue).recover() == (0, 0)
+
+
+def test_prune_events_and_jobs(settings, store, blobs, queue):
+    gen, _ = enqueue_generation(store, queue, texts=["Old."])
+    make_worker(settings, store, blobs, queue).drain()
+    old = (datetime.now(UTC) - timedelta(days=10)).isoformat()
+    store.execute("UPDATE events SET created_at = ?", (old,))
+    store.execute("UPDATE jobs SET finished_at = ?", (old,))
+    make_worker(settings, store, blobs, queue).prune()
+    assert store.events_after(gen["id"]) == []
+    assert store.fetch_one("SELECT COUNT(*) AS n FROM jobs")["n"] == 0
+
+
+def test_sigterm_finishes_current_job_then_exits(settings, tmp_path):
+    store = SqliteMetadataStore(settings.db_path)
+    store.init_schema()
+    from voiceloom.queue.sqlite import SqliteJobQueue
+
+    queue = SqliteJobQueue(store)
+    gen, segs = enqueue_generation(store, queue, texts=["First.", "Second."])
+    env = {
+        **os.environ,
+        "VOICELOOM_DATA": str(settings.data),
+        "VOICELOOM_ENGINES": "fake",
+        "VOICELOOM_STOCK_ENGINE": "fake",
+        "VOICELOOM_FAKE_DELAY_S": "1.0",
+        "VOICELOOM_WORKER_POLL_MS": "50",
+        "VOICELOOM_WORKER_NICE": "0",
+    }
+    proc = subprocess.Popen([sys.executable, "-m", "voiceloom.worker"], env=env, stderr=subprocess.PIPE)
+    try:
+        deadline = time.monotonic() + 15
+        while store.get_segment(segs[0]["id"])["status"] != "generating":
+            assert time.monotonic() < deadline, "worker never started the job"
+            assert proc.poll() is None, proc.stderr.read().decode()
+            time.sleep(0.02)
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=15) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    assert store.get_segment(segs[0]["id"])["status"] == "done"  # the current job finished
+    assert store.get_segment(segs[1]["id"])["status"] == "queued"  # and nothing new was started
+    hb = store.worker_status()
+    assert hb["pid"] == proc.pid and hb["loaded_engine"] is None
+    store.close()
