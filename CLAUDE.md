@@ -3,7 +3,7 @@
 <!-- Keep this under a page. When Claude makes the same mistake twice, the correction goes here. -->
 
 ## Commands
-- Setup (install deps): `python3 -m venv .venv && .venv/bin/pip install -q -e ".[dev]" && npm --prefix frontend install`
+- Setup (install deps): `uv venv --allow-existing -p 3.12 .venv && uv pip install -p .venv -e ".[dev,engines]" && npm --prefix frontend install` (Python 3.12: the MLX engines need ≤ 3.12)
 - Build: `npm --prefix frontend run build` (static files served by the FastAPI backend)
 - Test: `.venv/bin/pytest -q && npm --prefix frontend run test`
 - Lint: `.venv/bin/ruff check . && npm --prefix frontend run lint`
@@ -15,13 +15,13 @@
 - For bug fixes: reproduce the bug as a failing test first (`/sdlc:bugfix`).
 
 ## Conventions
-- Python 3.11+, FastAPI backend, separate worker process; React + Vite + TypeScript frontend in `frontend/`.
+- Python 3.12 venv (uv), FastAPI backend, separate worker process; React + Vite + TypeScript frontend in `frontend/`.
 - Tests never load real TTS models: use the fake engine adapter.
 - Run locally with `./start.sh` (API + worker, opens the UI). No Docker for local use.
 <!-- Language/framework versions, patterns that matter, naming. -->
 
 ## Architecture
-- See `sdlc/ARCHITECTURE.md` once approved.
+- `sdlc/ARCHITECTURE.md` (approved) + `sdlc/adr/`: API never loads models; worker runs one job at a time via mlx-audio (Kokoro stock, Qwen3-TTS cloning, Whisper ASR).
 <!-- Top-level folders and what lives where. Generated code you must never edit. -->
 
 ## How work flows here (AI-native SDLC)
