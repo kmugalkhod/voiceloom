@@ -278,3 +278,14 @@ streams once step 1 is in.
   `generation` payload's `total` counts the segments in the snapshot that follows it, and the client uses it to
   drop segments missing from a completed snapshot. The history list response is `{items, page, page_size, total}`.
   The client closes the stream itself on a terminal status and reopens it after an edit (`resume()`).
+- 2026-12-10 — Shell (T-4, T-5): extra frontend files beyond the task lists: `src/styles/app.css` (the mockup's
+  app CSS lifted verbatim, with its `@container app` rule turned into `@media (max-width: 640px)` as the design
+  notes ask), `src/components/Icon.tsx` (the mockup's icon sprite lives in `index.html`), and
+  `src/api/useHealth.ts` (one `/api/health` poll every 5 s shared by the sidebar dot, the mobile dot and the
+  WorkerBanner). ConfirmDialog renders into `<body>` with its scrim and dialog fixed to the viewport. Fonts load
+  from Google Fonts as in the mockup; offline, the system fallbacks apply.
+- 2026-12-10 — Dev server (T-28): `voiceloom/devserver.py` runs the API in-process with uvicorn (no
+  `voiceloom.api.__main__` yet) and starts `python -m voiceloom.worker` as a child once that module exists. Its
+  data defaults to the repo's gitignored `data/`. Until `store/sqlite.py`, `store/blobs.py` and `queue/sqlite.py`
+  exist it uses placeholder backends (no heartbeat, empty queue), so health truthfully reports the worker
+  offline. The placeholders are dropped automatically as those modules land. Test: `tests/test_devserver.py`.
