@@ -260,3 +260,15 @@ streams once step 1 is in.
 
 ## Deviations
 <!-- Appended during build: date — what changed vs the plan — why. -->
+- 2026-12-10 — Layout (from the task breakdown): `voiceloom/services.py` becomes the package `voiceloom/services/`
+  (`__init__.py`, `voices.py`, `generations.py`, `segments.py`, `exports.py`); the health route lives in
+  `voiceloom/api/app.py` instead of `routes_health.py`; the `EventPoller` lives in `voiceloom/api/sse.py` instead of
+  `voiceloom/events.py` (which keeps `append_event`). Extra test files beyond the list above: `test_api_exports.py`,
+  `test_blobs.py`, `test_devserver.py`, `test_engines_fake.py`, `test_sample.py`, `test_smoke.py`,
+  `tests/engines/__init__.py`, `tests/fixtures/make_fixtures.py`. Why: smaller modules per use case and one test
+  file per module, so parallel tasks don't collide.
+- 2026-12-10 — Frontend tooling (T-2): `vitest` is pinned `~4.0.18` (still within `^4`) because npm 10.9.2 crashes
+  (`Cannot read properties of null (reading 'edgesOut')`) resolving vitest 4.1's optional-peer set with vite 7.
+  Added `@types/react@^19.2` and `@types/react-dom@^19.2` (needed for `tsc`, omitted from the list). One
+  `tsconfig.json` (noEmit, covers `src` and `vite.config.ts`) instead of the generator's app/node split; the
+  generator's oxlint is replaced by the planned eslint flat config; build is `tsc --noEmit && vite build`.
