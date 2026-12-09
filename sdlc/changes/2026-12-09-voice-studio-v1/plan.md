@@ -348,3 +348,7 @@ streams once step 1 is in.
   to its duration (words assumed evenly spread). A proportional trim scores 0.25 lower, so whole segments win when
   they give a comparable window. The Whisper adapter does not request word timestamps yet, so in practice the
   proportional cut applies.
+- 2026-12-10 — T-35 (dev-1, lead decision): after `POST /cancel` the API keeps unstarted segments `queued` (segment
+  statuses have no `cancelled`). The frontend shows them as "Cancelled" with no spinner while the generation is
+  `cancelled`: `segmentChipStatus(segment, generation)` in `components/StatusChip.tsx` maps queued/generating to the
+  `cancelled` chip. SegmentRow (T-19, not merged yet) must render its chip through this helper.
