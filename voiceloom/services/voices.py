@@ -8,6 +8,7 @@ model (AC-11).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -136,23 +137,43 @@ def _resolve_preview(b: Backends, voice_id: str) -> tuple[str, str]:
     return engine, voice_id
 
 
-def _preview_job_pending(b: Backends, key: str) -> bool:
+PREVIEW_RETRY_AFTER_S = 300  # a failed preview is reported, not retried, for this long
+
+
+def _latest_preview_job(b: Backends, key: str) -> dict[str, Any] | None:
     row = b.store.fetch_one(
-        "SELECT id FROM jobs WHERE kind = 'preview_voice' AND status IN ('queued', 'running') "
-        "AND json_extract(payload_json, '$.blob') = ? LIMIT 1",
+        "SELECT status, error, finished_at FROM jobs WHERE kind = 'preview_voice' "
+        "AND json_extract(payload_json, '$.blob') = ? ORDER BY created_at DESC, id DESC LIMIT 1",
         (key,),
     )
-    return row is not None
+    return dict(row) if row is not None else None
+
+
+def _recent(iso: str | None, seconds: float) -> bool:
+    if not iso:
+        return True
+    return (datetime.now(UTC) - datetime.fromisoformat(iso)).total_seconds() < seconds
 
 
 def preview(b: Backends, voice_id: str) -> Preview:
-    """The cached preview, or enqueue `preview_voice` once (FR-2) and report it pending."""
+    """The cached preview, or enqueue `preview_voice` once (FR-2) and report it pending. If the last preview
+    job for this voice failed, report that failure (409 preview_failed) instead of enqueueing another one on
+    every poll; a request after PREVIEW_RETRY_AFTER_S tries again."""
     engine, worker_voice_id = _resolve_preview(b, voice_id)
     key = preview_key(engine, voice_id)
     if b.blobs.exists(key):
         return Preview(key, True)
     with b.store.transaction():
-        if not _preview_job_pending(b, key):
+        last = _latest_preview_job(b, key)
+        if last is not None and last["status"] == "failed" and _recent(last["finished_at"], PREVIEW_RETRY_AFTER_S):
+            message = last["error"] or "The worker could not render this preview."
+            raise AppError(
+                "preview_failed",
+                f"The preview could not be made: {message}",
+                409,
+                {"error": message, "retry_after_s": PREVIEW_RETRY_AFTER_S},
+            )
+        if last is None or last["status"] not in ("queued", "running"):
             b.queue.enqueue(
                 "preview_voice",
                 {"voice_id": worker_voice_id, "engine": engine, "blob": key},

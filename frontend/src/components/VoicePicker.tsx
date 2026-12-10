@@ -280,7 +280,7 @@ function VoiceOption({
         <span className="opt-meta">{optionMeta(voice)}</span>
       </span>
       {ready ? (
-        <PreviewButton voice={voice} state={preview.state} onToggle={preview.toggle} small />
+        <PreviewButton voice={voice} state={preview.state} onToggle={preview.toggle} small error={preview.error} />
       ) : (
         <span className="opt-status">
           <StatusChip status={voice.status} />

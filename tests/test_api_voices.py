@@ -213,6 +213,28 @@ def test_preview_enqueues_once_then_serves_the_cached_wav(client, settings, stor
     assert len(jobs(store, "preview_voice")) == 1
 
 
+def test_failed_preview_is_reported_not_re_enqueued_on_every_poll(client, settings, store, blobs, queue):
+    assert client.get("/api/voices/fake_a/preview").status_code == 202
+    failing = settings.model_copy(update={"fake_fail_on_text": "preview"})
+    assert run_worker(failing, store, blobs, queue) == 1
+    assert [j["status"] for j in jobs(store, "preview_voice")] == ["failed"]
+
+    for _ in range(5):  # the UI keeps polling: each poll gets the failure, none enqueues a new job
+        r = client.get("/api/voices/fake_a/preview")
+        assert r.status_code == 409
+        err = r.json()["error"]
+        assert err["code"] == "preview_failed" and "fake failure" in err["message"]
+    assert len(jobs(store, "preview_voice")) == 1
+
+
+def test_failed_preview_is_retried_after_the_cooldown(client, settings, store, blobs, queue):
+    client.get("/api/voices/fake_a/preview")
+    run_worker(settings.model_copy(update={"fake_fail_on_text": "preview"}), store, blobs, queue)
+    store.execute("UPDATE jobs SET finished_at = '2000-01-01T00:00:00+00:00'")
+    assert client.get("/api/voices/fake_a/preview").status_code == 202
+    assert [j["status"] for j in jobs(store, "preview_voice")] == ["failed", "queued"]
+
+
 def test_preview_unknown_stock_voice_404(client):
     assert client.get("/api/voices/nobody/preview").status_code == 404
 

@@ -78,6 +78,7 @@ export type PreviewState = 'idle' | 'loading' | 'playing'
 
 export function usePreview(voiceId: string) {
   const [state, setState] = useState<PreviewState>('idle')
+  const [error, setError] = useState<string | null>(null)
   const session = useRef<{ cancelled: boolean; audio?: HTMLAudioElement; url?: string; timer?: ReturnType<typeof setTimeout> } | null>(null)
 
   const stop = () => {
@@ -97,6 +98,7 @@ export function usePreview(voiceId: string) {
     const s: NonNullable<typeof session.current> = { cancelled: false }
     session.current = s
     stopCurrentPreview = stop
+    setError(null)
     setState('loading')
     let polls = 0
     const attempt = async () => {
@@ -116,8 +118,10 @@ export function usePreview(voiceId: string) {
         }
         setState('playing')
         await audio.play()
-      } catch {
-        if (!s.cancelled) stop()
+      } catch (err) {
+        if (s.cancelled) return
+        stop() // a non-202 error ends the polling: the preview failed, so say why
+        setError(err instanceof ApiError ? err.message : 'Couldn’t play the preview.')
       }
     }
     void attempt()
@@ -130,7 +134,7 @@ export function usePreview(voiceId: string) {
   })
   useEffect(() => () => stopRef.current(), [])
 
-  return { state, toggle: () => (state === 'idle' ? start() : stop()) }
+  return { state, error, toggle: () => (state === 'idle' ? start() : stop()) }
 }
 
 export function PreviewButton({
@@ -138,11 +142,14 @@ export function PreviewButton({
   state,
   onToggle,
   small = false,
+  error = null,
 }: {
   voice: Voice
   state: PreviewState
   onToggle: () => void
   small?: boolean
+  /** The last preview failure; shown as the button's tooltip where there is no room for a note. */
+  error?: string | null
 }) {
   const label = state === 'playing' ? `Stop preview of ${voice.name}` : `Preview ${voice.name}`
   return (
@@ -150,12 +157,21 @@ export function PreviewButton({
       type="button"
       className={['ibtn', small && 'ibtn-s', state === 'playing' && 'ibtn-on'].filter(Boolean).join(' ')}
       aria-label={label}
-      title={label}
+      title={error ?? label}
       aria-busy={state === 'loading' || undefined}
       onClick={onToggle}
     >
       {state === 'loading' ? <span className="spinner" aria-hidden="true" /> : <Icon name={state === 'playing' ? 'pause' : 'play'} />}
     </button>
+  )
+}
+
+function PreviewError({ message }: { message: string }) {
+  return (
+    <p className="vc-note vc-err" role="alert">
+      <Icon name="alert" className="ic ic-s" />
+      {message}
+    </p>
   )
 }
 
@@ -192,6 +208,7 @@ function StockVoiceCard({ voice }: { voice: Voice }) {
       <div className="vc-text">
         <h3>{voice.name}</h3>
         <p className="vc-meta">{meta}</p>
+        {preview.error && <PreviewError message={preview.error} />}
       </div>
       {preview.state === 'playing' && <Equaliser />}
       <div className="vc-actions">
@@ -272,6 +289,7 @@ function ClonedVoiceCard({ voice, onRenamed, onDeleted }: VoiceCardProps) {
             {error}
           </p>
         )}
+        {preview.error && <PreviewError message={preview.error} />}
       </div>
       <div className="vc-side">
         <StatusChip status={voice.status} />

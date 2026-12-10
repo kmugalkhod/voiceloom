@@ -104,6 +104,29 @@ describe('VoiceCard (stock)', () => {
     expect(fetchFn).toHaveBeenCalledTimes(2)
   })
 
+  it('stops polling and shows the reason when the preview failed (non-202 error)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const failed = () =>
+      new Response(
+        JSON.stringify({ error: { code: 'preview_failed', message: 'The preview could not be made: model missing', details: {} } }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      )
+    const fetchFn = vi
+      .fn<(url: string) => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockImplementation(() => Promise.resolve(failed()))
+    vi.stubGlobal('fetch', fetchFn)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderCard(stock)
+    await user.click(screen.getByRole('button', { name: 'Preview Bella' }))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await screen.findByRole('alert')).toHaveTextContent('The preview could not be made: model missing')
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(fetchFn).toHaveBeenCalledTimes(2) // no more polls after the error
+    const button = screen.getByRole('button', { name: 'Preview Bella' })
+    expect(button).not.toHaveAttribute('aria-busy')
+  })
+
   it('gives each voice a stable orb', () => {
     expect(orbStyle('kokoro:af_bella')).toEqual(orbStyle('kokoro:af_bella'))
     expect(orbStyle('kokoro:af_bella')).not.toEqual(orbStyle('kokoro:bm_lewis'))
