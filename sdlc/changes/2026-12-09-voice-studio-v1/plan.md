@@ -363,3 +363,5 @@ streams once step 1 is in.
   statuses have no `cancelled`). The frontend shows them as "Cancelled" with no spinner while the generation is
   `cancelled`: `segmentChipStatus(segment, generation)` in `components/StatusChip.tsx` maps queued/generating to the
   `cancelled` chip. SegmentRow (T-19, not merged yet) must render its chip through this helper.
+- 2026-12-10 — T-32 (dev-1, lead): T-32 tagged on the 'History – populated' mockup frame so fidelity can check seeded
+  data; seed command set in sdlc.yaml by the lead (F-12)
