@@ -102,7 +102,9 @@ All new.
   - `phonemizer-fork>=3.3`
   - `espeakng-loader>=0.2`
   - `en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl`
-- **`dev` extra:** `pytest>=8.4,<9`, `pytest-timeout>=2.3`, `ruff>=0.14,<0.15`.
+- **`dev` extra:** `pytest>=8.4,<9`, `pytest-timeout>=2.3`, `ruff>=0.14,<0.15`, `playwright>=1.56,<2` (browser QA and
+  the design-fidelity check; approved by the human on F-6: A. It uses the Chromium already cached in
+  `~/Library/Caches/ms-playwright`; verify never downloads browsers).
 - **`frontend/package.json`:**
   - dependencies: `react@^19.2`, `react-dom@^19.2`, `react-router-dom@^7.9`
   - devDependencies: `vite@^7.2`, `@vitejs/plugin-react@^5.1`, `typescript@~5.9`, `vitest@^4`, `jsdom@^27`,
@@ -278,6 +280,19 @@ streams once step 1 is in.
   `generation` payload's `total` counts the segments in the snapshot that follows it, and the client uses it to
   drop segments missing from a completed snapshot. The history list response is `{items, page, page_size, total}`.
   The client closes the stream itself on a terminal status and reopens it after an edit (`resume()`).
+- 2026-12-10 — Shell (T-4, T-5): extra frontend files beyond the task lists: `src/styles/app.css` (the mockup's
+  app CSS lifted verbatim, with its `@container app` rule turned into `@media (max-width: 640px)` as the design
+  notes ask), `src/components/Icon.tsx` (the mockup's icon sprite lives in `index.html`), and
+  `src/api/useHealth.ts` (one `/api/health` poll every 5 s shared by the sidebar dot, the mobile dot and the
+  WorkerBanner). ConfirmDialog renders into `<body>` with its scrim and dialog fixed to the viewport. Fonts load
+  from Google Fonts as in the mockup; offline, the system fallbacks apply.
+- 2026-12-10 — Dev server (T-28): `voiceloom/devserver.py` runs the app `voiceloom.api.__main__.build_app` builds
+  (real SQLite store, queue and blob folder) in-process with uvicorn, and starts `python -m voiceloom.worker` as a
+  child with the same environment (fake engines unless `VOICELOOM_ENGINES` is set). Its data defaults to the
+  repo's gitignored `data/`. Test: `tests/test_devserver.py` (health shows the worker alive).
+  T-30: before the app starts it builds `frontend/dist` (`npm --prefix frontend run build`) when the build is
+  missing or older than `frontend/index.html` or `frontend/src`; a failed build stops the start;
+  `VOICELOOM_DEV_SKIP_BUILD=1` skips it.
 - 2026-12-10 — Backend core (T-6, T-11 to T-14, dev-1):
   - `Transcriber.transcribe` returns `TranscriptResult(text, segments, language)` rather than a bare segment list,
     so `prepare_voice` gets both.
@@ -288,13 +303,16 @@ streams once step 1 is in.
     `VOICELOOM_FAKE_DELAY_S` and `VOICELOOM_FAKE_FAIL_ON_TEXT`, so QA can slow the fake engine or make it fail.
     With `VOICELOOM_ENGINES=fake`, the worker runs every job, ASR included, on the fake engine.
   - Voice ids: a ULID is a cloned voice (`voices` row). Anything else is a stock voice id for the job's `engine`
-    (or `VOICELOOM_STOCK_ENGINE`), and `engine:voice` is also accepted. With a user-typed transcript,
-    `prepare_voice` uses the whole normalised sample as the reference; without one it transcribes and picks the
-    window.
+    (or `VOICELOOM_STOCK_ENGINE`), and `engine:voice` is also accepted. `prepare_voice` always transcribes
+    and picks a short reference window (superseded by T-29 below).
   - The event contract follows the frontend: `segment` events carry `text` on insert or text edit, a deleted
     segment is `status: "deleted"`, and history returns `{items, page, page_size, total}`. `events` rows have no
     FK, so `delete_generation` deletes them explicitly.
   - ruff `line-length` is 120 (was 110), so the SQL strings stay on one line.
+- 2026-12-10 — T-29 (dev-1): `prepare_voice` always transcribes the sample with Whisper and cuts a reference window of
+  about `VOICELOOM_CLONE_REF_S` (at most +1 s), even when the user typed a transcript. `ref_text` comes from the Whisper
+  segments inside the window; the typed transcript is kept only as the voice's `transcript` metadata. Why: Qwen3-TTS
+  reads the whole reference before every sentence, so a 90 s reference would break the NFR-3 clone RTF target.
 - 2026-12-10 — Voices API (T-8, dev-2): the preview is `GET /api/voices/{id}/preview` as in the spec table (the
   task text said POST): the cached WAV, or 202 `{"status": "pending"}` after enqueueing `preview_voice` once
   (no second job while one is queued or running for the same blob key). A clone that is not `ready` gets 409
@@ -325,3 +343,23 @@ streams once step 1 is in.
   - Editing, regenerating or inserting into a `cancelled` generation resumes it: the status goes back to
     `queued`, and the segments the cancel left queued get their jobs back (priority 30), so it can finish.
   - Edit, regenerate, insert and delete each delete the generation's `exports` rows and their blobs.
+- 2026-12-10 — Repo (dev-1, lead): `.gitattributes` sets `sdlc/changes/*/plan.md merge=union`, so parallel task
+  branches that each append a Deviations entry merge without conflicts (git keeps both sides' lines). Check the
+  merged plan.md for line order after a merge; union does not resolve edits to the same line.
+- 2026-12-10 — Exports API and segment audio (T-22, T-33, dev-2): `GET /api/generations/{id}/export/{fmt}` (POST
+  is accepted too) calls `build_exports` in the API's threadpool and streams the requested file with
+  `Content-Disposition: attachment` and a filename slugged from the title (ASCII, falling back to
+  `voiceloom-<id>`). 409 `export_not_ready` lists `{segment_id, index, status}` for every segment that is not
+  done; an unknown format is 422. `GET /api/segments/{sid}/audio` lives in `routes_exports.py`: it streams the
+  current take (`?take=` is only a cache-buster) and returns 404 for an unknown or deleted segment or one with no
+  audio yet. `services.generations._voice_names` is now public as `voice_names`, since exports use it too.
+- 2026-12-10 — T-34 (dev-1): the clone reference window always ends where its text ends. Candidates are runs of whole
+  Whisper segments within `VOICELOOM_CLONE_REF_S` + 1 s. Only a single segment longer than that on its own is trimmed: at
+  the last word that fits if the segment carries word timestamps (`words`), otherwise at a word boundary in proportion
+  to its duration (words assumed evenly spread). A proportional trim scores 0.25 lower, so whole segments win when
+  they give a comparable window. The Whisper adapter does not request word timestamps yet, so in practice the
+  proportional cut applies.
+- 2026-12-10 — T-35 (dev-1, lead decision): after `POST /cancel` the API keeps unstarted segments `queued` (segment
+  statuses have no `cancelled`). The frontend shows them as "Cancelled" with no spinner while the generation is
+  `cancelled`: `segmentChipStatus(segment, generation)` in `components/StatusChip.tsx` maps queued/generating to the
+  `cancelled` chip. SegmentRow (T-19, not merged yet) must render its chip through this helper.

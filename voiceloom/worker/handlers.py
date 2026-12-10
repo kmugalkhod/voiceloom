@@ -25,6 +25,8 @@ from voiceloom.worker.manager import EngineManager
 
 log = logging.getLogger("voiceloom.worker")
 
+REF_SLACK_S = 1.0  # the reference window may run this far past VOICELOOM_CLONE_REF_S
+
 PREVIEW_TEXT = "Hello! This is a short preview of my voice, so you can hear how I sound."
 
 
@@ -145,12 +147,45 @@ def _rms_db(x: np.ndarray) -> float:
     return float(20 * np.log10(max(float(np.sqrt(np.mean(np.square(x, dtype=np.float64)))) if x.size else 0, 1e-10)))
 
 
+def _get(obj: Any, name: str) -> Any:
+    return obj[name] if isinstance(obj, dict) else getattr(obj, name)
+
+
+def trim_segment(seg: Any, limit: float) -> tuple[float, str] | None:
+    """Cut one over-long transcript segment to at most `limit` seconds from its start, keeping only the words
+    spoken in that time. Returns (end_s, text), or None if the segment has no words.
+
+    With word timestamps (a `words` list of start_s/end_s/text) the cut is exact. Without them the words are
+    assumed evenly spread, so the cut lands on a word boundary at the matching fraction of the segment."""
+    start = seg.start_s
+    words = getattr(seg, "words", None)
+    if words:
+        kept = [w for w in words if _get(w, "end_s") <= start + limit]
+        if not kept:  # one word longer than the limit: keep it, cut at the limit
+            return min(float(_get(words[0], "end_s")), start + limit), str(_get(words[0], "text")).strip()
+        return float(_get(kept[-1], "end_s")), " ".join(str(_get(w, "text")).strip() for w in kept)
+    tokens = seg.text.split()
+    duration = seg.end_s - start
+    if not tokens or duration <= 0:
+        return None
+    keep = max(1, int(len(tokens) * limit / duration))
+    return min(start + duration * keep / len(tokens), start + limit), " ".join(tokens[:keep])
+
+
+TRIM_PENALTY = 0.25  # an estimated (proportional) cut is a worse match than whole segments
+
+
 def pick_reference_window(
     segments: list[Any], audio: np.ndarray, sample_rate: int, target_s: float
 ) -> tuple[float, float, str]:
-    """Best run of whole transcript segments lasting about target_s: close to the target length, a high
-    speech ratio and steady loudness. Returns (start_s, end_s, text)."""
+    """Best reference window lasting about target_s and never more than target_s + 1 s, whose text matches its
+    audio. Returns (start_s, end_s, text).
+
+    Candidates are runs of whole transcript segments (they start and end on segment boundaries), scored on
+    closeness to the target length, speech ratio and steady loudness. A single segment longer than the limit on
+    its own is also a candidate, trimmed by trim_segment() so its text is cut where its audio is."""
     total = len(audio) / sample_rate
+    limit = target_s + REF_SLACK_S
     segs = [s for s in segments if s.end_s > s.start_s]
     if not segs:
         return 0.0, min(total, target_s), ""
@@ -158,18 +193,31 @@ def pick_reference_window(
     for i in range(len(segs)):
         for j in range(i, len(segs)):
             start, end = segs[i].start_s, min(segs[j].end_s, total)
-            span = end - start
-            if span > target_s * 1.5 and j > i:
-                break
             run = segs[i : j + 1]
-            speech = sum(s.end_s - s.start_s for s in run) / span if span > 0 else 0
-            levels = [_rms_db(audio[int(s.start_s * sample_rate) : int(s.end_s * sample_rate)]) for s in run]
-            steadiness = float(np.std(levels)) if len(levels) > 1 else 0.0
-            score = -abs(span - target_s) / target_s + 0.5 * min(speech, 1.0) - 0.02 * steadiness
             text = " ".join(s.text.strip() for s in run)
+            penalty = 0.0
+            if end - start > limit:
+                if j > i:
+                    break
+                trimmed = trim_segment(segs[i], min(limit, total - start))
+                if trimmed is None:
+                    break
+                end, text = trimmed
+                penalty = 0.0 if getattr(segs[i], "words", None) else TRIM_PENALTY
+            span = end - start
+            if span <= 0:
+                continue
+            speech = min(sum(min(s.end_s, end) - s.start_s for s in run) / span, 1.0)
+            levels = [_rms_db(audio[int(s.start_s * sample_rate) : int(min(s.end_s, end) * sample_rate)]) for s in run]
+            steadiness = float(np.std(levels)) if len(levels) > 1 else 0.0
+            score = -abs(span - target_s) / target_s + 0.5 * speech - 0.02 * steadiness - penalty
             if best is None or score > best[0]:
                 best = (score, start, end, text)
-    assert best is not None
+            if penalty or end < min(segs[j].end_s, total):
+                break  # a trimmed segment can't be extended
+    if best is None:  # nothing usable (no word fits): fall back to the first segment, cut at the limit
+        first = segs[0]
+        return first.start_s, min(first.end_s, first.start_s + limit, total), first.text.strip()
     return best[1], best[2], best[3]
 
 
@@ -190,16 +238,17 @@ def prepare_voice(ctx: Context, job: Job) -> None:
         audio, sr = sf.read(str(sample), dtype="float32", always_2d=False)
         if audio.ndim > 1:
             audio = audio.mean(axis=1)
-        transcript = (voice["transcript"] or "").strip()
-        if transcript:
-            start, end, ref_text = 0.0, len(audio) / sr, transcript
-        else:
-            result = ctx.manager.transcriber().transcribe(sample, voice["language"])
-            transcript = result.text.strip()
-            if not transcript:
-                raise JobError("No speech was found in the sample.")
-            start, end, ref_text = pick_reference_window(result.segments, audio, sr, ctx.settings.clone_ref_s)
-            ref_text = ref_text or transcript
+        # Always transcribe and cut a short reference (~VOICELOOM_CLONE_REF_S): the clone engine reads the whole
+        # reference before every sentence (NFR-3). A typed transcript is kept only as the voice's metadata; the
+        # reference text comes from the Whisper segments inside the window, so words and audio match.
+        typed = (voice["transcript"] or "").strip()
+        result = ctx.manager.transcriber().transcribe(sample, voice["language"])
+        heard = result.text.strip()
+        if not heard:
+            raise JobError("No speech was found in the sample.")
+        transcript = typed or heard
+        start, end, ref_text = pick_reference_window(result.segments, audio, sr, ctx.settings.clone_ref_s)
+        ref_text = ref_text or heard
         ref = audio[int(start * sr) : int(end * sr)]
         ctx.blobs.put(f"{prefix}/ref.wav", wav_bytes(ref, sr))
         meta = {"ref_text": ref_text, "language": voice["language"] or "en", "start_s": start, "end_s": end}
