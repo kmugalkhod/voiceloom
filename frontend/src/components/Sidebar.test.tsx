@@ -21,8 +21,9 @@ function health(overrides: Partial<Health['worker']> = {}, rest: Partial<Health>
 
 function stubHealth(...responses: (Health | 'down')[]) {
   let i = 0
-  const fn = vi.fn((_url: string) => {
-    void _url
+  const fn = vi.fn((url: string) => {
+    // Pages load their own data (e.g. the Studio's voices); only /api/health walks through `responses`.
+    if (url !== '/api/health') return Promise.resolve(new Response('[]', { status: 200 }))
     const r = responses[Math.min(i++, responses.length - 1)]
     if (r === 'down') return Promise.reject(new TypeError('Failed to fetch'))
     return Promise.resolve(new Response(JSON.stringify(r), { status: 200 }))
@@ -137,12 +138,13 @@ describe('Sidebar worker status dot', () => {
     const fetchFn = stubHealth(health(), health({ alive: false, status: 'offline', state: null }))
     renderApp('/studio', 5000)
     await waitFor(() => expect(workerCard()).toHaveAttribute('data-worker', 'idle'))
-    expect(fetchFn.mock.calls[0][0]).toBe('/api/health')
+    const healthCalls = () => fetchFn.mock.calls.filter(([url]) => url === '/api/health')
+    expect(healthCalls().length).toBeGreaterThan(0)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000)
     })
     await waitFor(() => expect(workerCard()).toHaveAttribute('data-worker', 'offline'))
-    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(healthCalls()).toHaveLength(2)
   })
 
   it('shows offline when the API itself is unreachable', async () => {
