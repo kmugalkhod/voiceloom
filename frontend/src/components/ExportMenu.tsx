@@ -23,7 +23,15 @@ export interface NotReadyItem {
 export interface ExportMenuProps {
   generationId: string
   title: string
-  segments: Segment[]
+  /** The Studio's segments; the button waits while any is queued or generating. */
+  segments?: Segment[]
+  /**
+   * `button` is the Studio's labelled "Export" button. `icon` is the History row's download icon button
+   * (design "History – populated, download menu open"): it opens the same menu, without the sub lines.
+   */
+  variant?: 'button' | 'icon'
+  /** Icon variant only: the row's narration is not done yet, so the button is disabled. */
+  disabled?: boolean
   /** Called when the API refuses the export (409); the page shows <ExportNotReadyNotice>. */
   onNotReady?: (items: NotReadyItem[]) => void
 }
@@ -49,7 +57,14 @@ function saveBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url)
 }
 
-export function ExportMenu({ generationId, title, segments, onNotReady }: ExportMenuProps) {
+export function ExportMenu({
+  generationId,
+  title,
+  segments = [],
+  variant = 'button',
+  disabled = false,
+  onNotReady,
+}: ExportMenuProps) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<ExportFormat | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -57,7 +72,10 @@ export function ExportMenu({ generationId, title, segments, onNotReady }: Export
   const tipId = useId()
 
   // Still being generated: the menu waits. A failed sentence leaves it enabled; the API's 409 explains.
-  const pending = segments.length === 0 || segments.some((s) => s.status === 'queued' || s.status === 'generating')
+  const icon = variant === 'icon'
+  const pending = icon
+    ? disabled
+    : segments.length === 0 || segments.some((s) => s.status === 'queued' || s.status === 'generating')
   const stem = exportFileStem(title)
 
   useEffect(() => {
@@ -75,6 +93,16 @@ export function ExportMenu({ generationId, title, segments, onNotReady }: Export
       document.removeEventListener('keydown', onKey)
     }
   }, [open])
+
+  if (pending && icon) {
+    return (
+      <span className="menu-wrap">
+        <button type="button" className="ibtn" aria-label={`Download ${title}`} aria-haspopup="menu" aria-expanded={false} disabled>
+          <Icon name="download" />
+        </button>
+      </span>
+    )
+  }
 
   if (pending) {
     return (
@@ -114,17 +142,30 @@ export function ExportMenu({ generationId, title, segments, onNotReady }: Export
 
   return (
     <span className="menu-wrap" ref={wrapRef}>
-      <button
-        type="button"
-        className="btn btn-secondary"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <Icon name="download" />
-        <span>Export</span>
-        <Icon name="chev" className="ic chev" />
-      </button>
+      {icon ? (
+        <button
+          type="button"
+          className="ibtn"
+          aria-label={`Download ${title}`}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <Icon name="download" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn btn-secondary"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <Icon name="download" />
+          <span>Export</span>
+          <Icon name="chev" className="ic chev" />
+        </button>
+      )}
       {open && (
         <div className="popover export-pop" role="menu" aria-label="Export formats">
           {EXPORT_FORMATS.map(({ format, label, sub }) => {
@@ -140,10 +181,14 @@ export function ExportMenu({ generationId, title, segments, onNotReady }: Export
                 onClick={(e) => void download(e, format, filename)}
               >
                 <Icon name="download" />
-                <span className="mi-text">
-                  <span>{label}</span>
-                  <span className="mi-sub">{busy === format ? 'Preparing…' : sub}</span>
-                </span>
+                {icon ? (
+                  <span>{busy === format ? 'Preparing…' : label}</span>
+                ) : (
+                  <span className="mi-text">
+                    <span>{label}</span>
+                    <span className="mi-sub">{busy === format ? 'Preparing…' : sub}</span>
+                  </span>
+                )}
               </a>
             )
           })}
