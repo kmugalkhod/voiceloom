@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -208,6 +209,37 @@ def test_start_sh_runs_the_api_and_worker_modules():
     text = (ROOT / "start.sh").read_text()
     assert "-m voiceloom.api" in text
     assert "-m voiceloom.worker" in text
+
+
+def test_start_sh_does_not_wrap_the_worker_in_nice():
+    """The runner applies VOICELOOM_WORKER_NICE itself; a `nice -n` in start.sh would apply it twice."""
+    text = (ROOT / "start.sh").read_text()
+    code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    assert not any(re.search(r"\bnice\s+-n\b", line) for line in code)
+
+
+@pytest.mark.timeout(30)
+def test_worker_effective_niceness_is_the_configured_value(tmp_path):
+    """Started the way start.sh starts it, the worker ends up at (inherited niceness + VOICELOOM_WORKER_NICE)."""
+    code = (
+        "import os\n"
+        "from voiceloom.config import Settings, data_dir\n"
+        "from voiceloom.store.sqlite import SqliteMetadataStore\n"
+        "from voiceloom.store.blobs import LocalBlobStore\n"
+        "from voiceloom.queue.sqlite import SqliteJobQueue\n"
+        "from voiceloom.worker.runner import Worker\n"
+        "s = Settings()\n"
+        "data_dir(s)\n"
+        "store = SqliteMetadataStore(s.db_path); store.init_schema()\n"
+        "w = Worker(s, store, LocalBlobStore(s.blobs_dir), SqliteJobQueue(store))\n"
+        "w.stop_event.set()\n"
+        "w.run()\n"
+        "print(os.getpriority(os.PRIO_PROCESS, 0))\n"
+    )
+    env = {**os.environ, "VOICELOOM_DATA": str(tmp_path), "VOICELOOM_ENGINES": "fake", "VOICELOOM_WORKER_NICE": "7"}
+    out = subprocess.run([sys.executable, "-c", code], env=env, cwd=ROOT, capture_output=True, text=True, check=True)
+    start = os.getpriority(os.PRIO_PROCESS, 0)
+    assert int(out.stdout.strip().splitlines()[-1]) == min(19, start + 7)
 
 
 @pytest.mark.timeout(60)

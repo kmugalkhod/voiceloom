@@ -123,7 +123,8 @@ start_api() {
 }
 
 start_worker() {
-  nice -n "${VOICELOOM_WORKER_NICE:-10}" "$PY" -m voiceloom.worker &
+  # No `nice` here: the worker lowers its own priority by VOICELOOM_WORKER_NICE (os.nice in the runner).
+  "$PY" -m voiceloom.worker &
   WORKER_PID=$!
   echo "$WORKER_PID" > "$WORKER_PID_FILE"
 }
