@@ -8,7 +8,8 @@ import json
 import pytest
 import soundfile as sf
 
-THREE = "First sentence here. Second one is a bit longer. Third."
+# one sentence per line: script pacing packs sentences that share a line into one segment (FR-14)
+THREE = "First sentence here.\nSecond one is a bit longer.\nThird."
 MISSING = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 

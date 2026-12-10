@@ -1,6 +1,8 @@
 """Exports (FR-14) and segment audio: built in the API by the Export Builder (ADR-0006), cached by segments_hash.
 
-Exports are rebuilt only when the segments (or the pause) change: every segment edit, regenerate, insert or
+Each joint's pause is the `pause_after_ms` of the segment before it, or the generation's `pause_ms` for legacy
+segments: `build_exports` reads both from the same rows it concatenates (FR-19). Exports are rebuilt only when the
+segments (or a pause) change: every segment edit, regenerate, insert or
 delete drops the cached rows, and `build_exports` also compares the hash before reusing a blob.
 """
 

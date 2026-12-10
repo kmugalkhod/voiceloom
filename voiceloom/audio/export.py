@@ -1,11 +1,13 @@
 """Export Builder (ADR-0006): narration WAV, MP3, timings JSON and SRT for a finished generation.
 
 The WAV and the timings come from one in-memory concatenation, measured in integer sample counts:
-segment i starts after the previous segments plus i pauses, and its start/end measure only its own audio,
-so the pause belongs to no segment. Each joint gets a 5 ms fade (inside the segment audio, so lengths do not
-change). The MP3 is encoded from that WAV with libmp3lame (CBR 192 kbps), resampled to 44.1 kHz: at the WAV's
-24 kHz an MP3 is MPEG-2, whose bitrate tops out at 160 kbps (T-36). The WAV stays at 24 kHz. Builds are
-serialised per generation and cached by `segments_hash`.
+segment i starts after the previous segments plus the pauses before it, and its start/end measure only its own
+audio, so the pause belongs to no segment. Each joint has its own pause (FR-19): the `pause_after_ms` of the
+segment before it, or the generation's uniform `pause_ms` for legacy segments (NULL `brk`). Script-paced segments
+also get sentence times inside their span and one SRT cue per sentence; legacy output is unchanged. Each joint
+gets a 5 ms fade (inside the segment audio, so lengths do not change). The MP3 is encoded from that WAV with
+libmp3lame (CBR 192 kbps), resampled to 44.1 kHz: at the WAV's 24 kHz an MP3 is MPEG-2, whose bitrate tops
+out at 160 kbps (T-36). The WAV stays at 24 kHz. Builds are serialised per generation and cached by `segments_hash`.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ import soundfile as sf
 
 from voiceloom.audio import io
 from voiceloom.errors import AppError
+from voiceloom.text.split import split_text
 
 log = logging.getLogger("voiceloom.export")
 
@@ -35,9 +38,12 @@ FORMATS = ("wav", "mp3", "json", "srt")
 MP3_SAMPLE_RATE = 44_100
 # Part of segments_hash: bump it whenever the encoders change, so cached exports get rebuilt.
 # 2: MP3 at 44.1 kHz / 192 kbps (T-36); version 1 MP3s were 160 kbps at 24 kHz.
-EXPORT_FORMAT_VERSION = 2
+# 3: a pause per joint, sentence spans in the timings JSON, one SRT cue per sentence (FR-19).
+EXPORT_FORMAT_VERSION = 3
 FADE_S = 0.005
 DEFAULT_PAUSE_MS = 300
+SNAP_FRAME_S = 0.020  # sentence cuts snap to the quietest 20 ms frame ...
+SNAP_RANGE_S = 0.300  # ... within ±300 ms of the character-share estimate
 MEDIA_TYPES = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -75,11 +81,11 @@ def segments_hash(
     title: str = "",
     voice: str = "",
 ) -> str:
-    """sha256 over (segment id, take, idx) in order, plus pause_ms, the sample rate, the export format version,
-    and the title and voice name the timings JSON carries (renaming either rebuilds the exports)."""
+    """sha256 over (segment id, take, idx, pause_after_ms) in order, plus pause_ms, the sample rate, the export
+    format version, and the title and voice name the timings JSON carries (renaming either rebuilds the exports)."""
     h = hashlib.sha256()
     for seg in sorted(segments, key=lambda s: (s["idx"], s["id"])):
-        h.update(f"{seg['id']}|{seg['take']}|{float(seg['idx'])!r}\n".encode())
+        h.update(f"{seg['id']}|{seg['take']}|{float(seg['idx'])!r}|{seg.get('pause_after_ms')}\n".encode())
     v = EXPORT_FORMAT_VERSION if version is None else version
     h.update(f"pause={int(pause_ms)}|sr={int(sample_rate)}|v={int(v)}".encode())
     h.update(b"\0" + json.dumps([title or "", voice or ""], ensure_ascii=False).encode())
@@ -113,9 +119,20 @@ def _fade(x: np.ndarray, n: int, *, fade_in: bool, fade_out: bool) -> np.ndarray
     return x
 
 
-def concatenate(clips: Sequence[np.ndarray], sample_rate: int, pause_ms: int) -> Narration:
-    """Join clips with pause_ms of silence and a 5 ms fade at each joint."""
-    pause = int(round(pause_ms * sample_rate / 1000))
+def joint_pauses(segments: Sequence[dict[str, Any]], pause_ms: int) -> list[int]:
+    """The pause after each segment: its own `pause_after_ms`, or the uniform `pause_ms` for a legacy one."""
+    return [pause_ms if s.get("pause_after_ms") is None else int(s["pause_after_ms"]) for s in segments]
+
+
+def concatenate(clips: Sequence[np.ndarray], sample_rate: int, pauses: int | Sequence[int]) -> Narration:
+    """Join clips with a 5 ms fade at each joint and silence between them: one pause (ms) for every joint, or
+    a sequence where pauses[i] follows clip i (a trailing value after the last clip is ignored)."""
+    if isinstance(pauses, int | np.integer):
+        per_joint = [int(pauses)] * max(0, len(clips) - 1)
+    else:
+        per_joint = [int(p) for p in pauses]
+        if len(per_joint) < len(clips) - 1:
+            raise ValueError(f"{len(clips)} clips need {len(clips) - 1} pauses, got {len(per_joint)}")
     fade = int(round(FADE_S * sample_rate))
     parts: list[np.ndarray] = []
     spans: list[tuple[int, int]] = []
@@ -124,6 +141,7 @@ def concatenate(clips: Sequence[np.ndarray], sample_rate: int, pause_ms: int) ->
     for i, clip in enumerate(clips):
         clip = np.asarray(clip, dtype=np.float32).reshape(-1)
         if i:
+            pause = int(round(per_joint[i - 1] * sample_rate / 1000))
             parts.append(np.zeros(pause, dtype=np.float32))
             pos += pause
         parts.append(_fade(clip, fade, fade_in=i > 0, fade_out=i < last))
@@ -133,19 +151,104 @@ def concatenate(clips: Sequence[np.ndarray], sample_rate: int, pause_ms: int) ->
     return Narration(audio=audio, sample_rate=sample_rate, spans=spans)
 
 
+def sentence_spans(
+    audio: np.ndarray, span: tuple[int, int], sentences: Sequence[str], sample_rate: int
+) -> list[tuple[int, int]]:
+    """Estimated (start, end) sample offsets of each sentence inside one segment's span (FR-19).
+
+    The span is split in proportion to each sentence's characters; every inner cut then moves to the quietest
+    20 ms frame within ±300 ms of its estimate, staying strictly inside the span and after the previous cut."""
+    start, end = int(span[0]), int(span[1])
+    if len(sentences) <= 1 or end - start < len(sentences):
+        return [(start, end)] * len(sentences) if len(sentences) <= 1 else _even(start, end, len(sentences))
+    lengths = [max(1, len(t)) for t in sentences]
+    total = sum(lengths)
+    frame = max(1, int(round(SNAP_FRAME_S * sample_rate)))
+    reach = int(round(SNAP_RANGE_S * sample_rate))
+    step = max(1, frame // 4)
+    power = np.asarray(audio[start:end], dtype=np.float64) ** 2
+    csum = np.concatenate(([0.0], np.cumsum(power)))
+    cuts: list[int] = []
+    acc = 0
+    prev = start
+    for k, n in enumerate(lengths[:-1]):
+        acc += n
+        estimate = start + int(round((end - start) * acc / total))
+        remaining = len(lengths) - 1 - k  # cuts still to place after this one, each needs a sample
+        lo = max(estimate - reach, prev + 1)
+        hi = min(estimate + reach, end - remaining)
+        cut = min(max(estimate, lo), hi)
+        if hi - lo >= frame:
+            offsets = np.arange(lo - start, hi - start - frame + 1, step)
+            energy = csum[offsets + frame] - csum[offsets]
+            # the quietest frame; ties go to the one nearest the estimate
+            best = np.lexsort((np.abs(offsets + frame // 2 - (estimate - start)), np.round(energy, 9)))[0]
+            cut = start + int(offsets[best]) + frame // 2
+        cut = min(max(cut, prev + 1), end - remaining)  # in order, each sentence at least one sample
+        cuts.append(cut)
+        prev = cut
+    edges = [start, *cuts, end]
+    return [(edges[i], edges[i + 1]) for i in range(len(sentences))]
+
+
+def _even(start: int, end: int, n: int) -> list[tuple[int, int]]:
+    edges = [start + (end - start) * i // n for i in range(n + 1)]
+    return [(edges[i], edges[i + 1]) for i in range(n)]
+
+
+def segment_sentences(text: str) -> list[str]:
+    """The sentences of one segment, by the existing sentence rules in split.py."""
+    return split_text(text, max_chars=max(1, len(text))) or [text]
+
+
+@dataclass(frozen=True)
+class Cue:
+    text: str
+    start: float
+    end: float
+
+
+def sentence_cues(narration: Narration, segments: Sequence[dict[str, Any]]) -> list[list[Cue]]:
+    """Per segment, its sentence cues. Legacy segments (NULL `brk`) stay one cue each, as in version 2."""
+    sr = narration.sample_rate
+    out: list[list[Cue]] = []
+    for seg, span in zip(segments, narration.spans, strict=True):
+        if seg.get("brk") is None:
+            a, b = span
+            out.append([Cue(seg["text"], round(a / sr, 3), round(b / sr, 3))])
+            continue
+        texts = segment_sentences(seg["text"])
+        spans = sentence_spans(narration.audio, span, texts, sr)
+        out.append([Cue(t, round(a / sr, 3), round(b / sr, 3)) for t, (a, b) in zip(texts, spans, strict=True)])
+    return out
+
+
 def timings_document(
-    generation: dict[str, Any], voice: str, narration: Narration, texts: Sequence[str]
+    generation: dict[str, Any],
+    voice: str,
+    narration: Narration,
+    texts: Sequence[str],
+    segments: Sequence[dict[str, Any]] | None = None,
+    cues: Sequence[Sequence[Cue]] | None = None,
 ) -> dict[str, Any]:
+    """One entry per segment. Script-paced segments add `pause_after_ms` and `sentences` (FR-19)."""
+    entries: list[dict[str, Any]] = []
+    for i, (text, (start, end)) in enumerate(zip(texts, narration.timings(), strict=True), start=1):
+        entry: dict[str, Any] = {"index": i, "text": text, "start": start, "end": end}
+        seg = segments[i - 1] if segments is not None else None
+        if seg is not None and seg.get("brk") is not None:
+            entry["pause_after_ms"] = seg.get("pause_after_ms")
+            entry["sentences"] = [
+                {"text": c.text, "start": c.start, "end": c.end} for c in (cues[i - 1] if cues else [])
+            ]
+        entries.append(entry)
     return {
         "generation_id": generation["id"],
         "title": generation.get("title") or "",
         "voice": voice,
         "sample_rate": narration.sample_rate,
         "duration": round(narration.duration_s, 3),
-        "segments": [
-            {"index": i, "text": text, "start": start, "end": end}
-            for i, (text, (start, end)) in enumerate(zip(texts, narration.timings(), strict=True), start=1)
-        ],
+        "segments": entries,
     }
 
 
@@ -182,9 +285,7 @@ def encode_mp3(
             "-f", "mp3", str(out),
         ]  # fmt: skip
         try:
-            proc = subprocess.run(
-                cmd, capture_output=True, timeout=timeout_s, stdin=subprocess.DEVNULL, check=False
-            )
+            proc = subprocess.run(cmd, capture_output=True, timeout=timeout_s, stdin=subprocess.DEVNULL, check=False)
         except FileNotFoundError as exc:
             raise AppError("ffmpeg_missing", f"{ffmpeg} is not installed.", 500) from exc
         except subprocess.TimeoutExpired as exc:
@@ -232,34 +333,31 @@ def build_exports(
         segments = store.list_segments(generation_id)
         pending = not_ready(segments)
         if pending or not segments:
-            raise AppError(
-                "export_not_ready", "Some segments are not ready yet.", 409, {"not_ready": pending}
-            )
+            raise AppError("export_not_ready", "Some segments are not ready yet.", 409, {"not_ready": pending})
         pause_ms = pause_ms_of(gen)
         clips = [_read_clip(blobs, s["audio_blob"]) for s in segments]
         rates = {sr for _, sr in clips}
         if len(rates) != 1:
-            raise AppError(
-                "export_failed", "Segments have different sample rates.", 500, {"rates": sorted(rates)}
-            )
+            raise AppError("export_failed", "Segments have different sample rates.", 500, {"rates": sorted(rates)})
         sample_rate = rates.pop()
         voice = voice or gen["voice_id"]
         digest = segments_hash(segments, pause_ms, sample_rate, title=gen.get("title") or "", voice=voice)
         cached = {row["format"]: row for row in store.list_exports(generation_id)}
         if all(
-            f in cached and cached[f]["segments_hash"] == digest and blobs.exists(cached[f]["blob"])
-            for f in FORMATS
+            f in cached and cached[f]["segments_hash"] == digest and blobs.exists(cached[f]["blob"]) for f in FORMATS
         ):
             return {f: cached[f]["blob"] for f in FORMATS}
 
-        narration = concatenate([c for c, _ in clips], sample_rate, pause_ms)
+        narration = concatenate([c for c, _ in clips], sample_rate, joint_pauses(segments, pause_ms))
         texts = [s["text"] for s in segments]
+        cues = sentence_cues(narration, segments)
         keys = {f: export_key(generation_id, f) for f in FORMATS}
         wav = io.wav_bytes(narration.audio, sample_rate)
         blobs.put(keys["wav"], wav)
-        doc = timings_document(gen, voice, narration, texts)
+        doc = timings_document(gen, voice, narration, texts, segments, cues)
         blobs.put(keys["json"], json.dumps(doc, ensure_ascii=False, indent=2).encode())
-        blobs.put(keys["srt"], srt(narration.timings(), texts).encode())
+        flat = [c for seg_cues in cues for c in seg_cues]
+        blobs.put(keys["srt"], srt([(c.start, c.end) for c in flat], [c.text for c in flat]).encode())
         with tempfile.TemporaryDirectory() as tmp:
             wav_path = Path(tmp) / "narration.wav"
             wav_path.write_bytes(wav)
