@@ -1,0 +1,195 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Voice } from '../api/types'
+import { VoiceCard, orbStyle } from './VoiceCard'
+
+const stock: Voice = {
+  id: 'kokoro:af_bella',
+  name: 'Bella',
+  kind: 'stock',
+  engine: 'kokoro',
+  engine_voice_id: 'af_bella',
+  language: 'en-us',
+  status: 'ready',
+  licence: 'Apache-2.0',
+}
+
+const cloned: Voice = {
+  id: '01JF00000000000000000VOICE',
+  name: 'Kunal – studio mic',
+  kind: 'cloned',
+  engine: 'qwen3tts',
+  language: 'en',
+  status: 'ready',
+  created_at: '2026-12-08T10:00:00Z',
+}
+
+class FakeAudio {
+  static instances: FakeAudio[] = []
+  src: string
+  onended: (() => void) | null = null
+  play = vi.fn(() => Promise.resolve())
+  pause = vi.fn()
+  constructor(src: string) {
+    this.src = src
+    FakeAudio.instances.push(this)
+  }
+}
+
+function wav() {
+  return new Response(new Blob([new Uint8Array(44)], { type: 'audio/wav' }), { status: 200 })
+}
+
+function renderCard(voice: Voice, props: Partial<Parameters<typeof VoiceCard>[0]> = {}) {
+  return render(
+    <ul>
+      <VoiceCard voice={voice} {...props} />
+    </ul>,
+  )
+}
+
+beforeEach(() => {
+  FakeAudio.instances = []
+  vi.stubGlobal('Audio', FakeAudio)
+  URL.createObjectURL = vi.fn(() => 'blob:preview')
+  URL.revokeObjectURL = vi.fn()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+describe('VoiceCard (stock)', () => {
+  it('shows the name, language and gender', () => {
+    renderCard(stock)
+    expect(screen.getByRole('heading', { name: 'Bella' })).toBeInTheDocument()
+    expect(screen.getByText('American English · female')).toBeInTheDocument()
+  })
+
+  it('preview calls the preview endpoint, plays, and toggles to stop', async () => {
+    const fetchFn = vi.fn((_url: string) => {
+      void _url
+      return Promise.resolve(wav())
+    })
+    vi.stubGlobal('fetch', fetchFn)
+    const user = userEvent.setup()
+    const { container } = renderCard(stock)
+    await user.click(screen.getByRole('button', { name: 'Preview Bella' }))
+    expect(fetchFn.mock.calls[0][0]).toBe('/api/voices/kokoro%3Aaf_bella/preview')
+    const stop = await screen.findByRole('button', { name: 'Stop preview of Bella' })
+    expect(FakeAudio.instances[0].src).toBe('blob:preview')
+    expect(FakeAudio.instances[0].play).toHaveBeenCalled()
+    expect(container.querySelector('.vcard')).toHaveClass('vcard-playing')
+    await user.click(stop)
+    expect(FakeAudio.instances[0].pause).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Preview Bella' })).toBeInTheDocument()
+  })
+
+  it('shows a spinner while the preview is rendered (202) and polls until it is ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const fetchFn = vi
+      .fn<(url: string) => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValue(wav())
+    vi.stubGlobal('fetch', fetchFn)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderCard(stock)
+    await user.click(screen.getByRole('button', { name: 'Preview Bella' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Preview Bella' })).toHaveAttribute('aria-busy', 'true'))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await screen.findByRole('button', { name: 'Stop preview of Bella' })).toBeInTheDocument()
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives each voice a stable orb', () => {
+    expect(orbStyle('kokoro:af_bella')).toEqual(orbStyle('kokoro:af_bella'))
+    expect(orbStyle('kokoro:af_bella')).not.toEqual(orbStyle('kokoro:bm_lewis'))
+  })
+})
+
+describe('VoiceCard (cloned)', () => {
+  it('shows meta, the added date and the status chip', () => {
+    renderCard(cloned)
+    expect(screen.getByText('Cloned · Qwen3-TTS · English')).toBeInTheDocument()
+    expect(screen.getByText('Added 8 Dec 2026')).toBeInTheDocument()
+    expect(screen.getByText('Ready')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Preview Kunal – studio mic' })).toBeInTheDocument()
+  })
+
+  it('shows the preparing note and no preview while preparing; the failure reason when failed', () => {
+    const { unmount } = renderCard({ ...cloned, status: 'preparing' })
+    expect(screen.getByText('Preparing')).toBeInTheDocument()
+    expect(screen.getByText('Transcribing the sample on this Mac…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Preview/ })).not.toBeInTheDocument()
+    unmount()
+    renderCard({ ...cloned, status: 'failed', error: 'The sample is clipped.' })
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText('The sample is clipped.')).toBeInTheDocument()
+  })
+
+  it('delete asks for confirmation through ConfirmDialog before calling the API', async () => {
+    const fetchFn = vi.fn((_url: string, _init?: RequestInit) => {
+      void _url
+      void _init
+      return Promise.resolve(new Response(null, { status: 204 }))
+    })
+    vi.stubGlobal('fetch', fetchFn)
+    const onDeleted = vi.fn()
+    const user = userEvent.setup()
+    renderCard(cloned, { onDeleted })
+
+    await user.click(screen.getByRole('button', { name: 'More actions for Kunal – studio mic' }))
+    const menu = screen.getByRole('menu', { name: 'Kunal – studio mic' })
+    await user.click(within(menu).getByRole('menuitem', { name: 'Delete voice' }))
+
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete “Kunal – studio mic”?' })
+    expect(dialog).toHaveTextContent('Narrations already made with it keep their audio and show the voice as deleted.')
+    expect(fetchFn).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(fetchFn).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'More actions for Kunal – studio mic' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Delete voice' }))
+    await user.click(screen.getByRole('button', { name: 'Delete voice' }))
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(cloned.id))
+    expect(fetchFn.mock.calls[0][0]).toBe(`/api/voices/${cloned.id}`)
+    expect(fetchFn.mock.calls[0][1]?.method).toBe('DELETE')
+  })
+
+  it('renames inline with PATCH', async () => {
+    const fetchFn = vi.fn((_url: string, _init?: RequestInit) => {
+      void _url
+      void _init
+      return Promise.resolve(new Response(JSON.stringify({ ...cloned, name: 'Kunal – desk' }), { status: 200 }))
+    })
+    vi.stubGlobal('fetch', fetchFn)
+    const onRenamed = vi.fn()
+    const user = userEvent.setup()
+    renderCard(cloned, { onRenamed })
+    await user.click(screen.getByRole('button', { name: 'More actions for Kunal – studio mic' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const input = screen.getByRole('textbox', { name: 'New name for Kunal – studio mic' })
+    await user.clear(input)
+    await user.type(input, 'Kunal – desk{Enter}')
+    await waitFor(() => expect(onRenamed).toHaveBeenCalledWith(expect.objectContaining({ name: 'Kunal – desk' })))
+    expect(fetchFn.mock.calls[0][1]?.method).toBe('PATCH')
+    expect(JSON.parse(fetchFn.mock.calls[0][1]?.body as string)).toEqual({ name: 'Kunal – desk' })
+  })
+
+  it('menu supports arrow keys and Esc', async () => {
+    const user = userEvent.setup()
+    renderCard(cloned)
+    const more = screen.getByRole('button', { name: 'More actions for Kunal – studio mic' })
+    await user.click(more)
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('menuitem', { name: 'Delete voice' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(more).toHaveFocus()
+  })
+})
