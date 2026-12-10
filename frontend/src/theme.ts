@@ -1,5 +1,6 @@
 // Light / dark theme (DESIGN.md "Colour": dark by default, light via [data-theme="light"] on <html>).
-// The choice is kept in localStorage so it survives reloads; main.tsx applies it before the first render.
+// The choice is kept in localStorage so it survives reloads. An inline script in index.html's <head> applies it
+// before the CSS loads (keep it in sync with THEME_KEY / DEFAULT_THEME here); main.tsx applies it again as a fallback.
 
 import { useCallback, useState } from 'react'
 

@@ -411,3 +411,10 @@ streams once step 1 is in.
   an encoder changes. Test: `test_export_format_version_is_part_of_the_hash`. The lead also asked to add T-36 to
   the `data-task` of the mockup frame "Studio – done, playing, export open", the frame that shows the MP3
   "192 kbps" label, so fidelity has a frame to check T-36 against. Only that attribute changed.
+- 2026-12-10 — T-37 follow-up (dev-1, lead): T-37 is added to the `data-task` of the mockup frame "Studio – done,
+  light theme", the frame that shows the light theme, so fidelity has a frame to check T-37 against. Only that
+  attribute changed. QA nit: `main.tsx` applied the theme after the CSS loaded, so a slow load could flash dark. An
+  inline script in `index.html`'s `<head>`, before the stylesheets, now reads localStorage `voiceloom-theme` and sets
+  `data-theme` on `<html>` (light if saved, dark otherwise). It mirrors `theme.ts`, and `main.tsx` still applies the
+  theme as a fallback. Tests in `theme.test.tsx` check that the script comes before any stylesheet and gives the
+  same result as `storedTheme()`.
