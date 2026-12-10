@@ -382,7 +382,7 @@ def test_set_reference_start_reuses_transcript(client, settings, store, blobs, q
     assert r.status_code == 202, r.text
     assert r.json()["status"] == "preparing"
     payload = json.loads(jobs(store, "prepare_voice")[0]["payload_json"])
-    assert payload == {"voice_id": vid, "start_sentence": 3}
+    assert payload == {"voice_id": vid, "start_sentence": 3, "previous_status": "ready"}
     run_worker(settings, store, blobs, queue)
     assert store.get_voice(vid)["status"] == "ready"
     body = client.get(f"/api/voices/{vid}/reference").json()
@@ -462,3 +462,35 @@ def test_reference_write_from_another_origin_is_rejected(client, store, blobs):
     r = client.post(f"/api/voices/{vid}/prepare", headers={"Origin": "http://evil.example"})
     assert r.status_code == 403
     assert store.get_voice(vid)["status"] == "ready"
+
+
+@pytest.mark.parametrize("index", [999, 6])
+def test_out_of_range_repick_without_transcript_keeps_the_voice_ready(client, settings, store, blobs, queue, index):
+    """T-17: with no transcript.json the API cannot range-check (202). The job transcribes, finds the index out of
+    range and leaves the ready voice ready with its old reference; the next bad pick is then refused up front."""
+    vid = _fixture_voice(store, blobs, method=None, n=None)["id"]
+    old_ref = blobs.get(f"voices/{vid}/ref.json")
+    old_wav = blobs.get(f"voices/{vid}/ref.wav")
+    r = client.post(f"/api/voices/{vid}/reference", json={"start_sentence": index})
+    assert r.status_code == 202
+    run_worker(settings, store, blobs, queue)
+    v = store.get_voice(vid)
+    assert v["status"] == "ready" and v["error"] is None and v["ref_text"] == "Fixture sentence 0."
+    assert blobs.get(f"voices/{vid}/ref.json") == old_ref and blobs.get(f"voices/{vid}/ref.wav") == old_wav
+    assert jobs(store, "prepare_voice")[-1]["status"] == "failed"
+    count = len(client.get(f"/api/voices/{vid}/reference").json()["sentences"])
+    assert count > 0  # the job's transcription is kept, so the index can be checked now
+    again = client.post(f"/api/voices/{vid}/reference", json={"start_sentence": count})
+    assert again.status_code == 422
+    ok = client.post(f"/api/voices/{vid}/reference", json={"start_sentence": count - 1})
+    assert ok.status_code == 202
+    run_worker(settings, store, blobs, queue)
+    assert client.get(f"/api/voices/{vid}/reference").json()["start_sentence"] == count - 1
+
+
+def test_bad_repick_on_a_failed_voice_stays_failed(client, settings, store, blobs, queue):
+    vid = _fixture_voice(store, blobs, status="failed", method=None, n=None)["id"]
+    assert client.post(f"/api/voices/{vid}/reference", json={"start_sentence": 999}).status_code == 202
+    run_worker(settings, store, blobs, queue)
+    v = store.get_voice(vid)
+    assert v["status"] == "failed" and "999" in v["error"]

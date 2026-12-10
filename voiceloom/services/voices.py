@@ -337,6 +337,10 @@ def _enqueue_prepare(b: Backends, row: dict[str, Any], payload: dict[str, Any]) 
     with b.store.transaction():
         current = _cloned_by_any_id(b, row["id"])
         _require_idle(current)
+        if "start_sentence" in payload:
+            # A re-pick whose index the job finds out of range (no transcript.json to check it here) leaves a
+            # ready voice ready with its old reference instead of failing it (the job reads previous_status).
+            payload = {**payload, "previous_status": current["status"]}
         updated = b.store.update_voice(row["id"], status="preparing", error=None)
         b.queue.enqueue("prepare_voice", payload, priority=PRIORITY_VOICE, engine=current["engine"])
     assert updated is not None

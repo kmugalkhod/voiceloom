@@ -36,6 +36,10 @@ class JobError(RuntimeError):
     pass
 
 
+class RepickError(JobError):
+    """A re-pick asked for a start sentence the sample does not have (or one too long to use)."""
+
+
 @dataclass
 class Context:
     settings: Settings
@@ -321,6 +325,16 @@ def _ensure_seed(ctx: Context, voice_id: str) -> int:
     return int(row["seed"])  # type: ignore[index]
 
 
+def _keeps_old_reference(ctx: Context, payload: dict[str, Any], prefix: str, exc: BaseException) -> bool:
+    """True when a failed re-pick should leave the voice as it was: it was ready and its reference is intact."""
+    return (
+        isinstance(exc, RepickError)
+        and payload.get("previous_status") == "ready"
+        and ctx.blobs.exists(f"{prefix}/ref.wav")
+        and ctx.blobs.exists(f"{prefix}/ref.json")
+    )
+
+
 def prepare_voice(ctx: Context, job: Job) -> None:
     """Pick the clone reference and write ref.wav, ref.json (v2) and transcript.json.
 
@@ -369,9 +383,9 @@ def prepare_voice(ctx: Context, job: Job) -> None:
                     duration_s=duration,
                 )
             except IndexError as exc:
-                raise JobError(f"There is no sentence {start_sentence} in the sample.") from exc
+                raise RepickError(f"There is no sentence {start_sentence} in the sample.") from exc
             if window is None:
-                raise JobError(f"Sentence {start_sentence} is longer than {REF_MAX_S:g} s.")
+                raise RepickError(f"Sentence {start_sentence} is longer than {REF_MAX_S:g} s.")
         else:
             window = pick_window(
                 sentences,
@@ -410,7 +424,13 @@ def prepare_voice(ctx: Context, job: Job) -> None:
         if _voice_deleted(ctx, voice_id):  # deleted mid-job (its sample may be gone): just clean up
             ctx.blobs.delete_prefix(prefix)
             return
-        store.update_voice(voice_id, status="failed", error=_short(exc))
+        if _keeps_old_reference(ctx, payload, prefix, exc):
+            # A bad re-pick index (the API could not check it: no transcript.json yet) leaves a ready voice ready
+            # with its old reference; the transcript.json written above lets the next re-pick be checked up front.
+            log.warning("re-pick for voice %s failed, keeping its reference: %s", voice_id, exc)
+            store.update_voice(voice_id, status="ready", error=None)
+        else:
+            store.update_voice(voice_id, status="failed", error=_short(exc))
         raise JobError(_short(exc)) from exc
     finally:
         ctx.manager.touch()
