@@ -395,6 +395,22 @@ kbd{font-family:var(--font-data);font-size:11px;border:1px solid var(--border-st
 .rejects code{color:var(--fail)}
 
 /* ============ narrow (≤ 640) ============ */
+/* ================= 2026-12-10-clone-quality-pacing (DESIGN.md tokens only) ================= */
+/* PauseMarker (T-14): a quiet, non-interactive line between two Studio rows; its length is drawn to scale */
+.seg-pause{display:grid;grid-template-columns:34px 92px minmax(0,1fr);gap:0 16px;padding:0 10px 0 12px;height:14px;align-items:center;margin:-2px 0;pointer-events:none}
+.seg-pause .sp{grid-column:3;display:flex;align-items:center;gap:8px;font-family:var(--font-data);font-size:var(--fs-xs);line-height:1;color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.sp-sym{color:var(--text-2);font-weight:500}
+.sp-line{display:block;height:0;border-top:1px dashed var(--border-strong);width:calc(var(--ms) * .08px)}
+.seg-pause-paragraph{height:30px}
+.seg-pause-paragraph .sp-line{border-top-style:solid}
+/* "Now playing · Part n of N" */
+.now-of{color:var(--text-2);font-weight:500}
+@media (max-width: 640px){
+  .seg-pause{grid-template-columns:1fr;padding:0 11px;height:20px;margin:0}
+  .seg-pause .sp{grid-column:1}
+  .seg-pause-paragraph{height:32px}
+}
+
 @media (max-width: 640px){
   .sidebar{display:none}
   .main{grid-column:1 / -1;grid-row:1}

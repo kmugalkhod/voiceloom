@@ -254,3 +254,35 @@ describe('helpers', () => {
     expect(starts.get('c')).toBe(1.5)
   })
 })
+
+describe('SegmentRow part labels (FR-20)', () => {
+  it('names a script-paced row "Part n of N" in its number, actions, menu and edit hint', async () => {
+    const user = userEvent.setup()
+    const s = seg('p5', 5, { brk: 'question', pause_after_ms: 450 })
+    const { container } = render(
+      <ol>
+        <SegmentRow generationId={GEN} segment={s} number={5} total={9} unit="part" playing pauseText=", then a 0.45 s question pause" />
+      </ol>,
+    )
+    expect(container.querySelector('.seg-n')?.textContent).toBe('Part 05 of 9')
+    expect(screen.getByText('· Part 5 of 9')).toBeInTheDocument()
+    expect(screen.getByText(', then a 0.45 s question pause')).toHaveClass('sr')
+    expect(screen.getByRole('button', { name: 'Pause part 5' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Regenerate part 5' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions for part 5' }))
+    expect(screen.getByRole('menuitem', { name: 'Insert part below' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Delete part' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Edit part 5' }))
+    expect(screen.getByText(/only this part is regenerated/)).toBeInTheDocument()
+  })
+
+  it('keeps "Sentence" labels by default (legacy)', () => {
+    render(
+      <ol>
+        <SegmentRow generationId={GEN} segment={seg('s1', 1)} number={1} />
+      </ol>,
+    )
+    expect(screen.getByRole('button', { name: 'Edit sentence 1' })).toBeInTheDocument()
+  })
+})

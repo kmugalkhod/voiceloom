@@ -1,7 +1,8 @@
-// One sentence of a narration: the five-column ruled row from DESIGN.md "SegmentRow" (№ | in/out
+// One sentence (legacy) or part (script-paced) of a narration: the five-column ruled row from DESIGN.md
+// "SegmentRow" (№ | in/out
 // timecodes | text | status (+ take n) | actions). Inline edit (Save sends PATCH for this row only, Esc
 // cancels), regenerate, the ⋯ menu (insert below, delete with confirmation), play, and the failed state
-// with Retry. Every action is a real button whose aria-label names the sentence number.
+// with Retry. Every action is a real button whose aria-label names the row ("Edit part 5" or "Edit sentence 5").
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { deleteSegment, editSegment, insertSegment, isApiError, regenerateSegment } from '../api/client'
@@ -28,6 +29,10 @@ function pad(n: number): string {
   return String(n).padStart(2, '0')
 }
 
+export type RowUnit = 'sentence' | 'part'
+
+const cap = (unit: RowUnit) => (unit === 'part' ? 'Part' : 'Sentence')
+
 export interface SegmentRowProps {
   generationId: string
   segment: Segment
@@ -35,6 +40,12 @@ export interface SegmentRowProps {
   generationStatus?: GenerationStatus | null
   /** 1-based position shown in the № column and in every aria-label. */
   number: number
+  /** Rows in the list, for "Part n of N" (omitted: the sr "of N" is left out). */
+  total?: number
+  /** What a row is called in labels: "part" for script-paced narrations, "sentence" for legacy ones. */
+  unit?: RowUnit
+  /** Screen-reader text after the row's text for the pause after it, e.g. ", then a 0.9 s paragraph pause". */
+  pauseText?: string | null
   /** Start of this sentence in the narration, in seconds (null when not known yet). */
   startS?: number | null
   playing?: boolean
@@ -54,6 +65,9 @@ export function SegmentRow({
   segment,
   generationStatus = null,
   number,
+  total,
+  unit = 'sentence',
+  pauseText = null,
   startS = null,
   playing = false,
   progress = 0,
@@ -161,12 +175,17 @@ export function SegmentRow({
   const style = playing ? ({ '--p': `${Math.round(progress * 100)}%` } as CSSProperties) : undefined
 
   const endS = startS != null && done && segment.duration_s != null ? startS + segment.duration_s : null
-  const error = actionError ?? (failed ? segment.error ?? 'This sentence could not be generated.' : null)
+  const error = actionError ?? (failed ? segment.error ?? `This ${unit} could not be generated.` : null)
+  const Unit = cap(unit)
 
   return (
     <li className={classes.join(' ')} aria-current={playing ? 'true' : undefined} style={style} data-segment-id={segment.id}>
       {playing && <span className="streamer" aria-hidden="true" />}
-      <span className="seg-n">{pad(number)}</span>
+      <span className="seg-n">
+        <span className="sr">{Unit} </span>
+        {pad(number)}
+        {total != null && <span className="sr"> of {total}</span>}
+      </span>
       <span className="seg-time">
         {endS != null && startS != null ? (
           <>
@@ -180,7 +199,7 @@ export function SegmentRow({
       <div className="seg-body">
         {editing ? (
           <SegmentEditor
-            label={`Edit sentence ${number}`}
+            label={`Edit ${unit} ${number}`}
             value={draft}
             onChange={setDraft}
             onKeyDown={onTextareaKey}
@@ -188,6 +207,7 @@ export function SegmentRow({
             onCancel={cancelEdit}
             busy={busy}
             error={actionError}
+            hint={`only this ${unit} is regenerated`}
           />
         ) : (
           <>
@@ -195,9 +215,17 @@ export function SegmentRow({
               <span className="now">
                 <Icon name="play" className="ic ic-s" />
                 Now playing
+                {total != null && (
+                  <span className="now-of">
+                    · {Unit} {number} of {total}
+                  </span>
+                )}
               </span>
             )}
-            <p className="seg-text">{segment.text}</p>
+            <p className="seg-text">
+              {segment.text}
+              {pauseText && <span className="sr">{pauseText}</span>}
+            </p>
             {error && (
               <p className="seg-err" role="alert">
                 <Icon name="alert" className="ic ic-s" />
@@ -216,23 +244,24 @@ export function SegmentRow({
           <>
             {failed && (
               <button type="button" className="btn btn-secondary btn-s" onClick={() => void regenerate()} disabled={busy}
-                aria-label={`Retry sentence ${number}`}>
+                aria-label={`Retry ${unit} ${number}`}>
                 <Icon name="regen" />
                 <span>Retry</span>
               </button>
             )}
             {playing ? (
-              <IconButton icon="pause" label={`Pause sentence ${number}`} onClick={() => onPause?.()} />
+              <IconButton icon="pause" label={`Pause ${unit} ${number}`} onClick={() => onPause?.()} />
             ) : (
-              <IconButton icon="play" label={`Play sentence ${number}`} onClick={() => onPlay?.(segment)} disabled={!done} />
+              <IconButton icon="play" label={`Play ${unit} ${number}`} onClick={() => onPlay?.(segment)} disabled={!done} />
             )}
-            <IconButton ref={editBtnRef} icon="edit" label={`Edit sentence ${number}`} onClick={startEdit} disabled={busy} />
+            <IconButton ref={editBtnRef} icon="edit" label={`Edit ${unit} ${number}`} onClick={startEdit} disabled={busy} />
             {!failed && (
-              <IconButton icon="regen" label={`Regenerate sentence ${number}`} onClick={() => void regenerate()}
+              <IconButton icon="regen" label={`Regenerate ${unit} ${number}`} onClick={() => void regenerate()}
                 disabled={busy || busyStatus} />
             )}
             <RowMenu
               number={number}
+              unit={unit}
               open={menuOpen}
               onOpenChange={setMenuOpen}
               triggerRef={moreBtnRef}
@@ -245,8 +274,8 @@ export function SegmentRow({
       </div>
       <ConfirmDialog
         open={confirmOpen}
-        title={`Delete sentence ${number}?`}
-        confirmLabel="Delete sentence"
+        title={`Delete ${unit} ${number}?`}
+        confirmLabel={`Delete ${unit}`}
         onConfirm={() => void remove()}
         onCancel={() => setConfirmOpen(false)}
         busy={busy}
@@ -275,6 +304,7 @@ function IconButton({ icon, label, onClick, disabled, ref }: IconButtonProps) {
 
 interface RowMenuProps {
   number: number
+  unit: RowUnit
   open: boolean
   onOpenChange: (open: boolean) => void
   triggerRef: React.RefObject<HTMLButtonElement | null>
@@ -284,9 +314,9 @@ interface RowMenuProps {
 }
 
 /** The ⋯ menu: arrow keys move between items, Esc closes and returns focus to the trigger. */
-function RowMenu({ number, open, onOpenChange, triggerRef, disabled, onInsert, onDelete }: RowMenuProps) {
+function RowMenu({ number, unit, open, onOpenChange, triggerRef, disabled, onInsert, onDelete }: RowMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
-  const label = `More actions for sentence ${number}`
+  const label = `More actions for ${unit} ${number}`
 
   useEffect(() => {
     if (!open) return
@@ -349,14 +379,14 @@ function RowMenu({ number, open, onOpenChange, triggerRef, disabled, onInsert, o
         <Icon name="more" />
       </button>
       {open && (
-        <div ref={menuRef} className="popover row-menu" role="menu" aria-label={`Sentence ${number}`} onKeyDown={onMenuKey}>
+        <div ref={menuRef} className="popover row-menu" role="menu" aria-label={`${cap(unit)} ${number}`} onKeyDown={onMenuKey}>
           <button type="button" role="menuitem" className="menu-item" tabIndex={-1} onClick={() => pick(onInsert)}>
             <Icon name="plus" />
-            <span>Insert sentence below</span>
+            <span>Insert {unit} below</span>
           </button>
           <button type="button" role="menuitem" className="menu-item menu-danger" tabIndex={-1} onClick={() => pick(onDelete)}>
             <Icon name="trash" />
-            <span>Delete sentence</span>
+            <span>Delete {unit}</span>
           </button>
         </div>
       )}
@@ -417,12 +447,13 @@ export interface NewSegmentRowProps {
   afterId: string | null
   /** 1-based position the new sentence will take. */
   number: number
+  unit?: RowUnit
   onInserted: (segment: Segment, afterId: string | null) => void
   onCancel: () => void
 }
 
 /** The empty edit row "Insert sentence below" opens. Save sends POST …/segments with `after_id`. */
-export function NewSegmentRow({ generationId, afterId, number, onInserted, onCancel }: NewSegmentRowProps) {
+export function NewSegmentRow({ generationId, afterId, number, unit = 'sentence', onInserted, onCancel }: NewSegmentRowProps) {
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -459,7 +490,7 @@ export function NewSegmentRow({ generationId, afterId, number, onInserted, onCan
       </span>
       <div className="seg-body">
         <SegmentEditor
-          label={`New sentence ${number}`}
+          label={`New ${unit} ${number}`}
           value={draft}
           onChange={setDraft}
           onKeyDown={onKeyDown}
@@ -468,7 +499,7 @@ export function NewSegmentRow({ generationId, afterId, number, onInserted, onCan
           busy={busy}
           error={error}
           saveLabel="Save and generate"
-          hint="the new sentence is generated on its own"
+          hint={`the new ${unit} is generated on its own`}
         />
       </div>
       <span className="seg-status" />
