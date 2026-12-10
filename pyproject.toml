@@ -39,6 +39,7 @@ dev = [
     "pytest>=8.4,<9",
     "pytest-timeout>=2.3",
     "ruff>=0.14,<0.15",
+    "playwright>=1.56,<2",
 ]
 
 [project.scripts]
@@ -53,7 +54,7 @@ allow-direct-references = true
 packages = ["voiceloom"]
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py311"
 extend-exclude = [".sdlc", "frontend", "evals"]
 

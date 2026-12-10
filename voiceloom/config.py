@@ -16,6 +16,24 @@ def _default_data() -> Path:
     return Path.home() / "Library" / "Application Support" / "Voiceloom"
 
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def user_library() -> Path:
+    """The user's real data folder (the VOICELOOM_DATA default that start.sh uses)."""
+    return _default_data()
+
+
+def dev_data_dir() -> Path:
+    """The repo-local data folder (`./data`, gitignored) that dev and QA tools use instead of the user's library:
+    the devserver serves it and scripts/seed.py fills it, so both must take it from here."""
+    return REPO_ROOT / "data"
+
+
+def is_user_library(path: Path) -> bool:
+    return path.expanduser().resolve() == user_library().expanduser().resolve()
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="VOICELOOM_", extra="ignore")
 
@@ -36,13 +54,17 @@ class Settings(BaseSettings):
     stock_engine: str = "kokoro"
     clone_engine: str = "qwen3tts"
     kokoro_model: str = "mlx-community/Kokoro-82M-bf16"
-    kokoro_revision: str = "main"
+    kokoro_revision: str = "a71e4d38b236d968966a2002c4c895dbd12b1c3c"
     kokoro_langs: str = "a,b"
     qwen3_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
-    qwen3_revision: str = "main"
+    qwen3_revision: str = "e7dd0585652209fa0d7783659aad4e8a324de11c"
     asr_model: str = "mlx-community/whisper-large-v3-turbo-asr-fp16"
-    asr_revision: str = "main"
+    asr_revision: str = "624c19c9af5603fa73b83bce14d4aeea96156d18"
+    asr_engine: str = "whisper"
     clone_ref_s: float = 15
+    # Fake engine knobs (tests and QA with VOICELOOM_ENGINES=fake)
+    fake_delay_s: float = 0
+    fake_fail_on_text: str = ""
 
     # Worker
     idle_unload_s: float = 300
