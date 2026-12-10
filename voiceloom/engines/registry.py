@@ -37,6 +37,7 @@ def _load(target: str) -> Any:
 
 
 def create_engine(name: str, **kwargs: Any) -> TTSEngine:
+    """Instantiate an adapter (imports its module now; the model itself loads in .load())."""
     if name not in ENGINES:
         raise UnknownEngineError(name)
     return _load(ENGINES[name])(**kwargs)

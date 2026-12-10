@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS worker_status (
     state          TEXT NOT NULL DEFAULT 'idle'
                    CHECK (state IN ('idle', 'downloading', 'loading', 'generating')),
     loaded_engine  TEXT,
-    current_job_id TEXT
+    current_job_id TEXT,
+    rss_mb         REAL
 );
 
 CREATE TABLE IF NOT EXISTS exports (

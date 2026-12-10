@@ -23,6 +23,8 @@
 ## Architecture
 - `sdlc/ARCHITECTURE.md` (approved) + `sdlc/adr/`: API never loads models; worker runs one job at a time via mlx-audio (Kokoro stock, Qwen3-TTS cloning, Whisper ASR).
 <!-- Top-level folders and what lives where. Generated code you must never edit. -->
+- `voiceloom/api/` REST API + UI static serving (never imports model libraries); `voiceloom/worker/` job runner; `voiceloom/engines/` TTS/ASR adapters (MLX + fake); `voiceloom/store/`, `voiceloom/queue/` SQLite metadata, blobs, jobs; `voiceloom/text/`, `voiceloom/audio/` segmenting, upload normalising, export; `voiceloom/mcp/` stdio MCP server over REST; `voiceloom/devserver.py` API + worker for dev/QA.
+- `frontend/` React + Vite UI (`frontend/dist/` is build output, never edit); `tests/` pytest (fake engine); `start.sh` macOS launcher; `Dockerfile` + `docs/gpu-hosting.md` optional GPU hosting; `sdlc/` change artifacts, ARCHITECTURE.md, ADRs.
 
 ## How work flows here (AI-native SDLC)
 - Every change lives in `sdlc/changes/<date>-<slug>/`: intent.md -> spec.md -> plan.md -> code + tests -> review.md.
