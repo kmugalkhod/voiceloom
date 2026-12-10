@@ -2,14 +2,17 @@
 // - Stock: orb, name, "language · gender", and a preview toggle (equaliser + accent pause while playing).
 // - Cloned: a wider card with a 44 px orb, meta, "Added …", a status chip, preview when ready, and a ⋯ menu
 //   with Rename and Delete voice (through ConfirmDialog). Preparing and failed voices show a note.
+// - A ready cloned voice hosts the ReferencePanel (T-16) and, when its reference_outdated flag is set, the
+//   "Prepared with an older version" hint with a Prepare again button.
 // Previews call GET /api/voices/{id}/preview; a 202 keeps a spinner on the button and polls until ready.
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
-import { ApiError, deleteVoice, fetchVoicePreview, renameVoice } from '../api/client'
+import { ApiError, deleteVoice, fetchVoicePreview, prepareVoice, renameVoice } from '../api/client'
 import type { Voice } from '../api/types'
 import { engineName } from '../api/useHealth'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
+import { ReferencePanel, type Playback } from './ReferencePanel'
 import { StatusChip } from './StatusChip'
 
 // --- orb ---
@@ -73,6 +76,17 @@ export const PREVIEW_POLL_MS = 1500
 const PREVIEW_MAX_POLLS = 80
 
 let stopCurrentPreview: (() => void) | null = null
+
+/** The one-at-a-time rule for other players on the page (the reference clip): starting one stops the rest. */
+export const sharedPlayback: Playback = {
+  claim: (stop) => {
+    if (stopCurrentPreview !== stop) stopCurrentPreview?.()
+    stopCurrentPreview = stop
+  },
+  release: (stop) => {
+    if (stopCurrentPreview === stop) stopCurrentPreview = null
+  },
+}
 
 export type PreviewState = 'idle' | 'loading' | 'playing'
 
@@ -190,6 +204,7 @@ function Equaliser() {
 
 export interface VoiceCardProps {
   voice: Voice
+  /** The voice changed: renamed, or sent to `preparing` by a re-pick or Prepare again. */
   onRenamed?: (voice: Voice) => void
   onDeleted?: (voiceId: string) => void
 }
@@ -229,7 +244,21 @@ function ClonedVoiceCard({ voice, onRenamed, onDeleted }: VoiceCardProps) {
 
   const meta = ['Cloned', engineName(voice.engine), languageLabel(voice.language)].filter(Boolean).join(' · ')
   const added = addedLabel(voice.created_at)
-  const cls = `vcard vcard-cloned vcard-${voice.status}${preview.state === 'playing' ? ' vcard-playing' : ''}${menuOpen ? ' vcard-menu-open' : ''}`
+  const hasRef = voice.status === 'ready'
+  const cls = `vcard vcard-cloned vcard-${voice.status}${hasRef ? ' has-ref' : ''}${preview.state === 'playing' ? ' vcard-playing' : ''}${menuOpen ? ' vcard-menu-open' : ''}`
+
+  const prepareAgain = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await prepareVoice(voice.id)
+      onRenamed?.({ ...voice, ...updated })
+    } catch (err) {
+      setError(`Couldn’t prepare the voice again: ${err instanceof ApiError ? err.message : 'unknown error'}`)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const doDelete = async () => {
     setBusy(true)
@@ -325,6 +354,22 @@ function ClonedVoiceCard({ voice, onRenamed, onDeleted }: VoiceCardProps) {
           )}
         </div>
       </div>
+      {hasRef && voice.reference_outdated && (
+        <div className="ref-hint" role="note">
+          <Icon name="info" />
+          <p>
+            <strong>Prepared with an older version.</strong> Prepare again for better quality. It takes about half a
+            minute; your sample isn’t uploaded again.
+          </p>
+          <button type="button" className="btn btn-secondary btn-s" disabled={busy} onClick={() => void prepareAgain()}>
+            <Icon name="regen" />
+            <span>Prepare again</span>
+          </button>
+        </div>
+      )}
+      {hasRef && (
+        <ReferencePanel voice={voice} onVoiceChange={(v) => onRenamed?.(v)} onError={setError} playback={sharedPlayback} />
+      )}
       <ConfirmDialog
         open={confirming}
         title={`Delete “${voice.name}”?`}
