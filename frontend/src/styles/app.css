@@ -318,6 +318,8 @@ kbd{font-family:var(--font-data);font-size:11px;border:1px solid var(--border-st
 .eq i:nth-child(1){height:40%}.eq i:nth-child(2){height:90%;animation-delay:-.3s}.eq i:nth-child(3){height:60%;animation-delay:-.6s}.eq i:nth-child(4){height:75%;animation-delay:-.15s}
 @keyframes eq{50%{transform:scaleY(.4)}}
 .vgrid-cloned{grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}
+/* a hovered card is a stacking context (transform), so lift the card whose ⋯ menu is open over its neighbours */
+.vcard-menu-open{z-index:10}
 .vcard-cloned{align-items:flex-start;padding:16px;min-height:96px;gap:14px}
 .vc-side{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 .vc-note{margin:8px 0 0;font-size:var(--fs-s);color:var(--text-2);display:flex;gap:6px;align-items:flex-start}

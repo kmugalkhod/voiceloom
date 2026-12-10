@@ -376,3 +376,7 @@ streams once step 1 is in.
   large-v3-turbo, MIT) is the mockup's copy as a constant in `VoicesPage.tsx`. The page polls `GET /api/voices`
   every 2 s only while a cloned voice is `preparing`. The loading state (no mockup frame) uses the existing `.skel`
   shimmer inside `.vcard` tiles; a failed first load shows the `.notice-err` banner with "Try again".
+- 2026-12-10 — T-10 QA fix (dev-1): a hovered `.vcard` has a transform, so each card is its own stacking context
+  and the open ⋯ menu was painted under the next card, which took the clicks. The card whose menu is open gets
+  `vcard-menu-open` (`z-index:10`). Vitest now processes `app.css` (`test.css.include` in vite.config.ts) so a test
+  can read the stylesheet with `?raw` and check that rule.

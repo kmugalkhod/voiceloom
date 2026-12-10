@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Voice } from '../api/types'
+import appCss from '../styles/app.css?raw'
 import { VoiceCard, orbStyle } from './VoiceCard'
 
 const stock: Voice = {
@@ -191,5 +192,33 @@ describe('VoiceCard (cloned)', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     expect(more).toHaveFocus()
+  })
+
+  // QA T-10: a hovered .vcard has a transform, so each card is its own stacking context and the open
+  // ⋯ menu (z-index 8 inside its card) was painted under the next card, which took the clicks.
+  it('lifts the card above its neighbours while its menu is open', async () => {
+    const user = userEvent.setup()
+    render(
+      <ul>
+        <VoiceCard voice={cloned} />
+        <VoiceCard voice={{ ...cloned, id: '01JF00000000000000000OTHER', name: 'Other' }} />
+      </ul>,
+    )
+    const [first, second] = screen.getAllByRole('listitem')
+    expect(first).not.toHaveClass('vcard-menu-open')
+
+    await user.click(within(first).getByRole('button', { name: `More actions for ${cloned.name}` }))
+    expect(first).toHaveClass('vcard-menu-open')
+    expect(second).not.toHaveClass('vcard-menu-open')
+
+    await user.keyboard('{Escape}')
+    expect(first).not.toHaveClass('vcard-menu-open')
+  })
+
+  it('stacks a card with an open menu above the other cards (CSS)', () => {
+    const rule = /\.vcard-menu-open\{([^}]*)\}/.exec(appCss)
+    expect(rule, '.vcard-menu-open rule in app.css').not.toBeNull()
+    const z = /z-index:(\d+)/.exec(rule![1])
+    expect(Number(z?.[1])).toBeGreaterThan(8)
   })
 })
