@@ -3,6 +3,10 @@
 Status: accepted
 Date: 2026-12-09 · Change: sdlc/changes/2026-12-09-voice-studio-v1
 
+Superseded in part by [ADR-0008](0008-clone-quality-defaults.md) (cloning checkpoint and sampling): the cloning
+default is now the bf16 checkpoint at a pinned revision, with temperature 0.6 / top_p 0.9 and a per-voice seed.
+The 8-bit checkpoint below remains a supported fallback. Everything else here still stands.
+
 ## Context
 
 Voiceloom needs two engines that run well on an Apple M4 MacBook Air (16 GB unified memory, fanless):
