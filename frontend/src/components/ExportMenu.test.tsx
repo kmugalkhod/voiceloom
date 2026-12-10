@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as client from '../api/client'
 import type { Segment } from '../api/types'
-import { ExportMenu, ExportNotReadyNotice, exportFileStem } from './ExportMenu'
+import { ExportMenu, ExportNotReadyNotice, REVOKE_DELAY_MS, exportFileStem } from './ExportMenu'
 
 function seg(idx: number, status: Segment['status']): Segment {
   return {
@@ -59,6 +59,27 @@ describe('ExportMenu', () => {
     expect(fetchExport).toHaveBeenCalledWith('G1', 'mp3')
     expect(click).toHaveBeenCalled()
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('revokes the download URL only after a delay, not right after the click', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.spyOn(client, 'fetchExport').mockResolvedValue(new Blob(['x']))
+      URL.createObjectURL = vi.fn(() => 'blob:x')
+      const revoke = vi.fn()
+      URL.revokeObjectURL = revoke
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      render(<ExportMenu generationId="G1" title="Ep" segments={[seg(0, 'done')]} />)
+      await user.click(screen.getByRole('button', { name: /export/i }))
+      await user.click(screen.getByRole('menuitem', { name: /WAV/ }))
+      expect(click).toHaveBeenCalled()
+      expect(revoke).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(REVOKE_DELAY_MS)
+      expect(revoke).toHaveBeenCalledWith('blob:x')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reports a 409 with the not-ready sentences', async () => {

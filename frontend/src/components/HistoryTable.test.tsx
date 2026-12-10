@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as client from '../api/client'
 import type { Generation } from '../api/types'
 import { HistoryTable, formatLength, historyOrbStyle } from './HistoryTable'
+import { orbStyle } from './VoiceCard'
 
 function gen(id: string, over: Partial<Generation> = {}): Generation {
   return {
@@ -109,5 +110,6 @@ describe('HistoryTable', () => {
     expect(formatLength(146)).toBe('2:26')
     expect(historyOrbStyle('kokoro:af_heart')).toEqual(historyOrbStyle('kokoro:af_heart'))
     expect(historyOrbStyle('kokoro:af_heart')).not.toEqual(historyOrbStyle('kokoro:am_michael'))
+    expect(historyOrbStyle).toBe(orbStyle) // one helper: the Voices page and History draw the same orb
   })
 })

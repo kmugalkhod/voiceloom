@@ -3,31 +3,16 @@
 // download menu (only when done), Open and delete. At ≤ 640 px the rows stack as cards (CSS), and the
 // title cell's `m-sub` line carries the voice and date the hidden columns showed.
 
-import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import type { Generation, GenerationStatus } from '../api/types'
 import { ExportMenu } from './ExportMenu'
 import { Icon } from './Icon'
 import { StatusChip } from './StatusChip'
+import { orbStyle } from './VoiceCard'
 
-// --- orb (same derivation as VoiceCard's orbStyle, DESIGN.md "Voice orbs") ---
+// --- orb: VoiceCard's orbStyle (DESIGN.md "Voice orbs"), kept under its old name for callers ---
 
-function hash32(text: string): number {
-  let h = 0x811c9dc5
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
-  }
-  return h >>> 0
-}
-
-export function historyOrbStyle(voiceId: string): CSSProperties {
-  const h = hash32(voiceId)
-  const h1 = h % 360
-  const h2 = h1 + 40 + ((h >>> 9) % 81)
-  const a = (h >>> 17) % 360
-  return { '--h1': h1, '--h2': h2, '--a': `${a}deg` } as CSSProperties
-}
+export const historyOrbStyle = orbStyle
 
 // --- formatting ---
 
@@ -134,7 +119,7 @@ function HistoryRow({
       </th>
       <td className="c-voice">
         <span className="voice-cell">
-          <span className="avatar avatar-xs" aria-hidden="true" style={historyOrbStyle(g.voice_id)} />
+          <span className="avatar avatar-xs" aria-hidden="true" style={orbStyle(g.voice_id)} />
           <span>
             {voice}
             {g.voice_deleted && (

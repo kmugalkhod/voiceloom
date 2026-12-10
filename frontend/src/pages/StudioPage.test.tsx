@@ -109,7 +109,7 @@ function stubApi({ alive = true, detail }: Api = {}) {
     if (url === '/api/voices') return Promise.resolve(json(VOICES))
     if (url === '/api/generations' && method === 'POST') return Promise.resolve(json(generation(), 202))
     if (url === `/api/generations/${GEN}/segments/S1/regenerate`)
-      return Promise.resolve(json({ ...generation().segments[0], status: 'queued', take: 2 }))
+      return Promise.resolve(json({ ...generation().segments?.[0], status: 'queued', take: 2 }))
     if (url === `/api/generations/${GEN}/cancel`) return Promise.resolve(json(generation({ status: 'cancelled' })))
     if (url === `/api/generations/${GEN}`) {
       const r = typeof detail === 'function' ? detail() : (detail ?? json(generation()))

@@ -54,8 +54,11 @@ function saveBlob(blob: Blob, filename: string) {
   document.body.appendChild(a)
   a.click()
   a.remove()
-  URL.revokeObjectURL(url)
+  // Revoking right after click() can cancel the download in some browsers: let it start first.
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS)
 }
+
+export const REVOKE_DELAY_MS = 10_000
 
 export function ExportMenu({
   generationId,
