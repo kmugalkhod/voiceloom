@@ -7,6 +7,7 @@ model (AC-11).
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +22,8 @@ from voiceloom.events import now_iso
 from voiceloom.ids import is_valid_id, new_id
 from voiceloom.queue import PRIORITY_VOICE, JobQueue
 from voiceloom.store import BlobStore, MetadataStore
+
+log = logging.getLogger("voiceloom.api")
 
 NAME_MAX = 80
 TRANSCRIPT_MAX = 2000
@@ -138,6 +141,7 @@ def _resolve_preview(b: Backends, voice_id: str) -> tuple[str, str]:
 
 
 PREVIEW_RETRY_AFTER_S = 300  # a failed preview is reported, not retried, for this long
+PREVIEW_FAILED_MESSAGE = "The preview could not be made. Try again in a few minutes."
 
 
 def _latest_preview_job(b: Backends, key: str) -> dict[str, Any] | None:
@@ -157,8 +161,8 @@ def _recent(iso: str | None, seconds: float) -> bool:
 
 def preview(b: Backends, voice_id: str) -> Preview:
     """The cached preview, or enqueue `preview_voice` once (FR-2) and report it pending. If the last preview
-    job for this voice failed, report that failure (409 preview_failed) instead of enqueueing another one on
-    every poll; a request after PREVIEW_RETRY_AFTER_S tries again."""
+    job for this voice failed, report it as 409 preview_failed (a fixed message; the job error is logged)
+    instead of enqueueing another one on every poll; a request after PREVIEW_RETRY_AFTER_S tries again."""
     engine, worker_voice_id = _resolve_preview(b, voice_id)
     key = preview_key(engine, voice_id)
     if b.blobs.exists(key):
@@ -166,13 +170,9 @@ def preview(b: Backends, voice_id: str) -> Preview:
     with b.store.transaction():
         last = _latest_preview_job(b, key)
         if last is not None and last["status"] == "failed" and _recent(last["finished_at"], PREVIEW_RETRY_AFTER_S):
-            message = last["error"] or "The worker could not render this preview."
-            raise AppError(
-                "preview_failed",
-                f"The preview could not be made: {message}",
-                409,
-                {"error": message, "retry_after_s": PREVIEW_RETRY_AFTER_S},
-            )
+            # the job error can carry local paths or engine internals: log it, send a fixed message
+            log.warning("preview for %s failed: %s", voice_id, last["error"])
+            raise AppError("preview_failed", PREVIEW_FAILED_MESSAGE, 409, {"retry_after_s": PREVIEW_RETRY_AFTER_S})
         if last is None or last["status"] not in ("queued", "running"):
             b.queue.enqueue(
                 "preview_voice",

@@ -213,7 +213,7 @@ def test_preview_enqueues_once_then_serves_the_cached_wav(client, settings, stor
     assert len(jobs(store, "preview_voice")) == 1
 
 
-def test_failed_preview_is_reported_not_re_enqueued_on_every_poll(client, settings, store, blobs, queue):
+def test_failed_preview_is_reported_not_re_enqueued_on_every_poll(client, settings, store, blobs, queue, caplog):
     assert client.get("/api/voices/fake_a/preview").status_code == 202
     failing = settings.model_copy(update={"fake_fail_on_text": "preview"})
     assert run_worker(failing, store, blobs, queue) == 1
@@ -223,7 +223,11 @@ def test_failed_preview_is_reported_not_re_enqueued_on_every_poll(client, settin
         r = client.get("/api/voices/fake_a/preview")
         assert r.status_code == 409
         err = r.json()["error"]
-        assert err["code"] == "preview_failed" and "fake failure" in err["message"]
+        assert err["code"] == "preview_failed"
+        assert err["message"] == "The preview could not be made. Try again in a few minutes."
+        assert err["details"] == {"retry_after_s": 300}
+        assert "fake failure" not in r.text  # the job error is logged, not sent
+    assert "fake failure" in caplog.text
     assert len(jobs(store, "preview_voice")) == 1
 
 

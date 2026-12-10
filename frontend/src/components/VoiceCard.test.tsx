@@ -108,7 +108,13 @@ describe('VoiceCard (stock)', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const failed = () =>
       new Response(
-        JSON.stringify({ error: { code: 'preview_failed', message: 'The preview could not be made: model missing', details: {} } }),
+        JSON.stringify({
+          error: {
+            code: 'preview_failed',
+            message: 'The preview could not be made. Try again in a few minutes.',
+            details: { retry_after_s: 300 },
+          },
+        }),
         { status: 409, headers: { 'Content-Type': 'application/json' } },
       )
     const fetchFn = vi
@@ -120,7 +126,7 @@ describe('VoiceCard (stock)', () => {
     renderCard(stock)
     await user.click(screen.getByRole('button', { name: 'Preview Bella' }))
     await vi.advanceTimersByTimeAsync(1500)
-    expect(await screen.findByRole('alert')).toHaveTextContent('The preview could not be made: model missing')
+    expect(await screen.findByRole('alert')).toHaveTextContent('The preview could not be made. Try again in a few minutes.')
     await vi.advanceTimersByTimeAsync(15_000)
     expect(fetchFn).toHaveBeenCalledTimes(2) // no more polls after the error
     const button = screen.getByRole('button', { name: 'Preview Bella' })
