@@ -108,6 +108,8 @@ function stubApi({ alive = true, detail }: Api = {}) {
     if (url === '/api/health') return Promise.resolve(json(health(alive)))
     if (url === '/api/voices') return Promise.resolve(json(VOICES))
     if (url === '/api/generations' && method === 'POST') return Promise.resolve(json(generation(), 202))
+    if (url === `/api/generations/${GEN}/segments/S1/regenerate`)
+      return Promise.resolve(json({ ...generation().segments[0], status: 'queued', take: 2 }))
     if (url === `/api/generations/${GEN}/cancel`) return Promise.resolve(json(generation({ status: 'cancelled' })))
     if (url === `/api/generations/${GEN}`) {
       const r = typeof detail === 'function' ? detail() : (detail ?? json(generation()))
@@ -296,6 +298,46 @@ describe('StudioPage: a narration', () => {
     await screen.findByRole('heading', { name: 'Skerryvore – episode 1' })
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(await screen.findByText('Generation cancelled.')).toBeInTheDocument()
+  })
+
+  it('regenerating after a cancel resumes the run: the chip leaves Cancelled and Cancel comes back', async () => {
+    stubApi()
+    renderStudio(`/studio/${GEN}`)
+    await screen.findByRole('heading', { name: 'Skerryvore – episode 1' })
+    const es = FakeEventSource.latest()
+    act(() => {
+      es.open()
+      es.emit('generation', { status: 'generating', done_count: 1, failed_count: 0, total: 3 }, 1)
+      es.emit('segment', { segment_id: 'S1', idx: 1, status: 'done', take: 1, duration_s: 1.2, error: null }, 1)
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    act(() => es.emit('generation', { status: 'cancelled', done_count: 1, failed_count: 0, total: 3 }, 2))
+    expect(await screen.findByText('Generation cancelled.')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Regenerate sentence 1' }))
+    const resumed = FakeEventSource.latest()
+    act(() => {
+      resumed.open()
+      resumed.emit('generation', { status: 'generating', done_count: 0, failed_count: 0, total: 3 }, 3)
+    })
+    expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+    expect(screen.queryByText('Generation cancelled.')).not.toBeInTheDocument()
+  })
+
+  it('clears the local cancelled state on a regenerate even before the stream reported the cancel', async () => {
+    stubApi()
+    renderStudio(`/studio/${GEN}`)
+    await screen.findByRole('heading', { name: 'Skerryvore – episode 1' })
+    const es = FakeEventSource.latest()
+    act(() => {
+      es.open()
+      es.emit('generation', { status: 'generating', done_count: 1, failed_count: 0, total: 3 }, 1)
+      es.emit('segment', { segment_id: 'S1', idx: 1, status: 'done', take: 1, duration_s: 1.2, error: null }, 1)
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByText('Generation cancelled.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Regenerate sentence 1' }))
+    expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument()
   })
 
   it('shows the not-found state for an unknown narration', async () => {

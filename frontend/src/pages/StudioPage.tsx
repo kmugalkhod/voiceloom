@@ -287,6 +287,9 @@ function Narration({ generation }: { generation: Generation }) {
 
   const segments: Segment[] = events.segments
   const streamed = events.summary?.status ?? generation.status
+  // The local flag only bridges the gap until the stream reports the cancel; after that the stream is the
+  // truth again, so an edit or regenerate that resumes the run shows it running (and cancellable) again.
+  if (cancelledLocally && events.summary?.status === 'cancelled') setCancelledLocally(false)
   const status: GenerationStatus = cancelledLocally && !isTerminal(streamed) ? 'cancelled' : streamed
   const total = segments.length
   const done = segments.filter((s) => s.status === 'done').length
@@ -314,6 +317,7 @@ function Narration({ generation }: { generation: Generation }) {
   // After an edit, regenerate, insert or delete, reopen the stream if it had closed.
   const refresh = () => {
     setNotReady(null)
+    setCancelledLocally(false) // editing a cancelled narration resumes it
     events.resume()
   }
 
