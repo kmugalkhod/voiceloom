@@ -260,6 +260,37 @@ def test_export_format_version_is_part_of_the_hash(store, blobs, monkeypatch):
     build_exports(store, blobs, gen["id"])
     assert calls == [1]  # a new version rebuilds the cached MP3
 
+def test_renaming_the_title_or_voice_rebuilds_the_exports(store, blobs):
+    """The timings JSON carries the title and voice name, so they are part of segments_hash."""
+    gen, segs = done_generation(store, blobs)
+    h = segments_hash(segs, 300, SR, title="Chapter 1", voice="Heart")
+    assert h != segments_hash(segs, 300, SR, title="Chapter 2", voice="Heart")
+    assert h != segments_hash(segs, 300, SR, title="Chapter 1", voice="Bella")
+
+    first = build_exports(store, blobs, gen["id"], voice="Heart")
+    assert json.loads(blobs.get(first["json"]))["title"] == "Chapter 1"
+    store.generations[gen["id"]]["title"] = "Chapter 1, revised"
+    keys = build_exports(store, blobs, gen["id"], voice="Heart")
+    assert json.loads(blobs.get(keys["json"]))["title"] == "Chapter 1, revised"
+    keys = build_exports(store, blobs, gen["id"], voice="Heart (renamed)")
+    assert json.loads(blobs.get(keys["json"]))["voice"] == "Heart (renamed)"
+
+
+def test_ffmpeg_failure_does_not_leak_stderr(tmp_path):
+    from voiceloom.audio.export import encode_mp3
+    from voiceloom.errors import AppError
+
+    fake = tmp_path / "ffmpeg"
+    fake.write_text("#!/bin/sh\necho 'cannot open /Users/someone/secret/path.wav' >&2\nexit 1\n")
+    fake.chmod(0o755)
+    wav = tmp_path / "in.wav"
+    wav.write_bytes(io.wav_bytes(tone(0.2), SR))
+    with pytest.raises(AppError) as err:
+        encode_mp3(wav, ffmpeg=str(fake))
+    assert err.value.code == "export_failed" and err.value.status == 500
+    assert "secret" not in json.dumps(err.value.details or {}) and "secret" not in err.value.message
+
+
 def test_cached_until_segment_changes(store, blobs, monkeypatch):
     gen, segs = done_generation(store, blobs)
     first = build_exports(store, blobs, gen["id"])

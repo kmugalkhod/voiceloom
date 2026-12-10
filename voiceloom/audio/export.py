@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import io as _io
 import json
+import logging
 import subprocess
 import tempfile
 import threading
@@ -26,6 +27,8 @@ import soundfile as sf
 
 from voiceloom.audio import io
 from voiceloom.errors import AppError
+
+log = logging.getLogger("voiceloom.export")
 
 FORMATS = ("wav", "mp3", "json", "srt")
 # 192 kbps needs MPEG-1 (32/44.1/48 kHz); MPEG-2 at the engines' 24 kHz caps at 160 kbps.
@@ -64,14 +67,22 @@ def pause_ms_of(generation: dict[str, Any]) -> int:
 
 
 def segments_hash(
-    segments: Sequence[dict[str, Any]], pause_ms: int, sample_rate: int, version: int | None = None
+    segments: Sequence[dict[str, Any]],
+    pause_ms: int,
+    sample_rate: int,
+    version: int | None = None,
+    *,
+    title: str = "",
+    voice: str = "",
 ) -> str:
-    """sha256 over (segment id, take, idx) in order, plus pause_ms, the sample rate and the export format version."""
+    """sha256 over (segment id, take, idx) in order, plus pause_ms, the sample rate, the export format version,
+    and the title and voice name the timings JSON carries (renaming either rebuilds the exports)."""
     h = hashlib.sha256()
     for seg in sorted(segments, key=lambda s: (s["idx"], s["id"])):
         h.update(f"{seg['id']}|{seg['take']}|{float(seg['idx'])!r}\n".encode())
     v = EXPORT_FORMAT_VERSION if version is None else version
     h.update(f"pause={int(pause_ms)}|sr={int(sample_rate)}|v={int(v)}".encode())
+    h.update(b"\0" + json.dumps([title or "", voice or ""], ensure_ascii=False).encode())
     return h.hexdigest()
 
 
@@ -179,9 +190,9 @@ def encode_mp3(
         except subprocess.TimeoutExpired as exc:
             raise AppError("export_timeout", "Encoding the MP3 took too long.", 500) from exc
         if proc.returncode != 0:
-            raise AppError(
-                "export_failed", "Encoding the MP3 failed.", 500, {"stderr": proc.stderr.decode()[-500:]}
-            )
+            # ffmpeg's stderr names local paths: log it, never return it to the client
+            log.error("ffmpeg failed (%s): %s", proc.returncode, proc.stderr.decode(errors="replace")[-2000:])
+            raise AppError("export_failed", "Encoding the MP3 failed.", 500)
         return out.read_bytes()
 
 
@@ -232,7 +243,8 @@ def build_exports(
                 "export_failed", "Segments have different sample rates.", 500, {"rates": sorted(rates)}
             )
         sample_rate = rates.pop()
-        digest = segments_hash(segments, pause_ms, sample_rate)
+        voice = voice or gen["voice_id"]
+        digest = segments_hash(segments, pause_ms, sample_rate, title=gen.get("title") or "", voice=voice)
         cached = {row["format"]: row for row in store.list_exports(generation_id)}
         if all(
             f in cached and cached[f]["segments_hash"] == digest and blobs.exists(cached[f]["blob"])
@@ -245,7 +257,7 @@ def build_exports(
         keys = {f: export_key(generation_id, f) for f in FORMATS}
         wav = io.wav_bytes(narration.audio, sample_rate)
         blobs.put(keys["wav"], wav)
-        doc = timings_document(gen, voice or gen["voice_id"], narration, texts)
+        doc = timings_document(gen, voice, narration, texts)
         blobs.put(keys["json"], json.dumps(doc, ensure_ascii=False, indent=2).encode())
         blobs.put(keys["srt"], srt(narration.timings(), texts).encode())
         with tempfile.TemporaryDirectory() as tmp:
