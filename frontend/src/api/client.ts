@@ -8,6 +8,7 @@ import type {
   Generation,
   Health,
   Page,
+  Reference,
   Segment,
   Voice,
 } from './types'
@@ -129,6 +130,24 @@ export async function fetchVoicePreview(
   const res = await send('GET', `/voices/${enc(id)}/preview`, { signal })
   if (res.status === 202) return { state: 'pending' }
   return { state: 'ready', blob: await res.blob() }
+}
+
+/** Prepare a cloned voice again from its stored sample (FR-5): 202 with the voice in `preparing`. */
+export function prepareVoice(id: string): Promise<Voice> {
+  return request('POST', `/voices/${enc(id)}/prepare`)
+}
+
+export function getReference(id: string, signal?: AbortSignal): Promise<Reference> {
+  return request('GET', `/voices/${enc(id)}/reference`, { signal })
+}
+
+/** Pick the reference again starting at sentence `startSentence` (FR-6): the voice in `preparing`. */
+export function setReferenceStart(id: string, startSentence: number): Promise<Voice> {
+  return request('POST', `/voices/${enc(id)}/reference`, { json: { start_sentence: startSentence } })
+}
+
+export function referenceAudioUrl(id: string): string {
+  return `${API_BASE}/voices/${enc(id)}/reference/audio`
 }
 
 // --- Generations ---
