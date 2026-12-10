@@ -55,9 +55,10 @@ class Qwen3TTSEngine:
         return []  # the Base model has no preset voices
 
     def prepare_voice(self, sample: Path, transcript: str | None, out_dir: Path) -> dict[str, Any]:
-        """Check the reference clip the handler chose; Qwen3 needs nothing else precomputed."""
+        """Check the reference clip the handler chose (sf.info only: never loads the model); Qwen3 needs nothing
+        else precomputed. The worker's prepare_voice does the same check itself and no longer calls this."""
         info = sf.info(str(sample))
-        if not MIN_REF_S <= info.duration <= MAX_REF_S * 3:
+        if not MIN_REF_S <= info.duration <= MAX_REF_S:
             raise ValueError(f"The reference clip is {info.duration:.1f} s; it must be {MIN_REF_S:g}-{MAX_REF_S:g} s.")
         if not (transcript or "").strip():
             raise ValueError("Qwen3-TTS needs the words spoken in the reference clip.")
