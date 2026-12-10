@@ -14,6 +14,7 @@ Rules:
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 DEFAULT_MAX_CHARS = 300
 
@@ -138,3 +139,96 @@ def split_text(text: str, max_chars: int = DEFAULT_MAX_CHARS) -> list[str]:
         for sentence in _sentences(line):
             segments.extend(_split_long(sentence, max_chars))
     return segments
+
+
+# --------------------------------------------------------------------------- script-aware pieces (FR-14)
+
+BOUNDARY_KINDS = ("sentence", "question", "ellipsis", "clause", "line", "paragraph", "end")
+
+
+class Piece(NamedTuple):
+    """One synthesis unit and the kind of boundary after it (one of BOUNDARY_KINDS)."""
+
+    text: str
+    brk: str
+
+
+_ELLIPSIS_END = re.compile(r"(?:\.{3,}|…)[" + re.escape(_CLOSERS) + r"]*(?=\s)")
+_ELLIPSIS_AT_END = re.compile(r"(?:\.{3,}|…)[" + re.escape(_CLOSERS) + r"]*$")
+
+
+def sentence_boundary(text: str) -> str:
+    return "question" if text.rstrip().rstrip(_CLOSERS).endswith("?") else "sentence"
+
+
+def _units(line: str) -> list[tuple[str, bool]]:
+    """The line's sentences, also cut after every ellipsis followed by whitespace; True marks an ellipsis end."""
+    out: list[tuple[str, bool]] = []
+    for sentence in _sentences(line):
+        start = 0
+        for m in _ELLIPSIS_END.finditer(sentence):
+            part = sentence[start : m.end()].strip()
+            if part:
+                out.append((part, True))
+            start = m.end()
+        tail = sentence[start:].strip()
+        if tail:
+            out.append((tail, bool(_ELLIPSIS_AT_END.search(tail))))
+    return out
+
+
+def _line_pieces(line: str, max_chars: int) -> list[Piece]:
+    pieces: list[Piece] = []
+    cur = ""
+
+    def flush() -> None:
+        nonlocal cur
+        if cur:
+            pieces.append(Piece(cur, sentence_boundary(cur)))
+            cur = ""
+
+    for unit, ellipsis in _units(line):
+        if len(unit) > max_chars:
+            parts = _split_long(unit, max_chars)
+            flush()
+            pieces.extend(Piece(p, "clause") for p in parts[:-1])
+            unit = parts[-1]
+        if cur and len(cur) + 1 + len(unit) <= max_chars:
+            cur = f"{cur} {unit}"
+        else:
+            flush()
+            cur = unit
+        if ellipsis:
+            pieces.append(Piece(cur, "ellipsis"))
+            cur = ""
+    flush()
+    return pieces
+
+
+def split_script(text: str, max_chars: int = DEFAULT_MAX_CHARS) -> list[Piece]:
+    """Split a script into pieces of at most max_chars, each with the boundary after it (FR-14).
+
+    A blank line is a paragraph break, a single line break a line break, an ellipsis before whitespace always
+    ends a piece. Sentences of a line are packed greedily; cuts inside a long sentence are clauses. The last
+    piece is `end`. A line break after an ellipsis stays `ellipsis`; a paragraph break wins over it."""
+    if max_chars < 1:
+        raise ValueError("max_chars must be positive")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    pieces: list[Piece] = []
+    blank_since_last = False
+    for raw in text.split("\n"):
+        line = re.sub(r"[ \t\f\v ]+", " ", raw).strip()
+        if not line:
+            blank_since_last = True
+            continue
+        if pieces:
+            last = pieces[-1]
+            if blank_since_last:
+                pieces[-1] = Piece(last.text, "paragraph")
+            elif last.brk != "ellipsis":
+                pieces[-1] = Piece(last.text, "line")
+        blank_since_last = False
+        pieces.extend(_line_pieces(line, max_chars))
+    if pieces:
+        pieces[-1] = Piece(pieces[-1].text, "end")
+    return pieces
