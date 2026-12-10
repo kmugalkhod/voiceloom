@@ -50,7 +50,8 @@ class StubStore:
             "settings_json": json.dumps(settings or {}),
             "status": "queued",
         }
-        for i, t in enumerate(segments, start=1):
+        for i, piece in enumerate(segments, start=1):
+            t, brk, pause = (piece, None, None) if isinstance(piece, str) else piece
             sid = _id()
             self.segments[sid] = {
                 "id": sid,
@@ -63,6 +64,8 @@ class StubStore:
                 "rev": 1,
                 "duration_s": None,
                 "error": None,
+                "brk": brk,
+                "pause_after_ms": pause,
             }
         return self.generations[gid], self.list_segments(gid)
 
@@ -70,9 +73,7 @@ class StubStore:
         return self.generations.get(gid)
 
     def list_segments(self, gid):
-        return sorted(
-            (dict(s) for s in self.segments.values() if s["generation_id"] == gid), key=lambda s: s["idx"]
-        )
+        return sorted((dict(s) for s in self.segments.values() if s["generation_id"] == gid), key=lambda s: s["idx"])
 
     def update_segment(self, sid, **fields):
         self.segments[sid].update(fields)
@@ -246,7 +247,7 @@ def test_export_format_version_is_part_of_the_hash(store, blobs, monkeypatch):
     import voiceloom.audio.export as export_mod
 
     gen, segs = done_generation(store, blobs)
-    assert export_mod.EXPORT_FORMAT_VERSION == 2  # 2 = 192 kbps MP3 at 44.1 kHz
+    assert export_mod.EXPORT_FORMAT_VERSION == 3  # 2 = 192 kbps MP3 at 44.1 kHz; 3 = per-joint pauses (FR-19)
     assert segments_hash(segs, 300, SR) == segments_hash(segs, 300, SR, version=export_mod.EXPORT_FORMAT_VERSION)
     assert segments_hash(segs, 300, SR, version=1) != segments_hash(segs, 300, SR, version=2)
 
@@ -259,6 +260,7 @@ def test_export_format_version_is_part_of_the_hash(store, blobs, monkeypatch):
     monkeypatch.setattr(export_mod, "EXPORT_FORMAT_VERSION", export_mod.EXPORT_FORMAT_VERSION + 1)
     build_exports(store, blobs, gen["id"])
     assert calls == [1]  # a new version rebuilds the cached MP3
+
 
 def test_renaming_the_title_or_voice_rebuilds_the_exports(store, blobs):
     """The timings JSON carries the title and voice name, so they are part of segments_hash."""
@@ -359,8 +361,7 @@ def test_concurrent_builds_are_serialised(store, blobs, monkeypatch):
     monkeypatch.setattr(export_mod, "encode_mp3", counting)
     results = []
     threads = [
-        threading.Thread(target=lambda: results.append(build_exports(store, blobs, gen["id"])))
-        for _ in range(4)
+        threading.Thread(target=lambda: results.append(build_exports(store, blobs, gen["id"]))) for _ in range(4)
     ]
     for t in threads:
         t.start()
@@ -368,3 +369,141 @@ def test_concurrent_builds_are_serialised(store, blobs, monkeypatch):
         t.join()
     assert len(results) == 4 and all(r == results[0] for r in results)
     assert peak[0] == 1 and calls == [1]  # one build; the others reused it
+
+
+# -- script pacing (FR-19, AC-11, AC-12) -----------------------------------------------------------------
+
+AC9_PIECES = [
+    ("The Ganga. It flows east.", "line", 350),
+    ("Why?", "paragraph", 900),
+    ("It waits...", "ellipsis", 800),
+    ("and then it floods. Done.", "end", 0),
+]
+
+
+def speechy(words: list[float], gap: float = 0.12) -> np.ndarray:
+    """Tone bursts of the given lengths separated by `gap` seconds of silence (like words with pauses)."""
+    parts = []
+    for k, w in enumerate(words):
+        if k:
+            parts.append(np.zeros(int(round(gap * SR)), dtype=np.float32))
+        parts.append(tone(w))
+    return np.concatenate(parts)
+
+
+def paced_generation(store, blobs, pieces=AC9_PIECES, clips=None):
+    clips = clips or [speechy([0.9, 1.1]), tone(0.6), tone(0.9), speechy([1.4, 0.5])]
+    gen, segs = store.insert_generation(
+        text="x", voice_id="af_heart", segments=pieces, title="Ganga", settings={"pacing": "script"}
+    )
+    for seg, clip in zip(segs, clips, strict=True):
+        key = f"segments/{gen['id']}/{seg['id']}-1.wav"
+        blobs.put(key, io.wav_bytes(clip, SR))
+        store.update_segment(seg["id"], status="done", audio_blob=key, take=1, duration_s=len(clip) / SR)
+    return gen, store.list_segments(gen["id"]), clips
+
+
+def _cues(text: str) -> list[tuple[float, float, str]]:
+    def secs(t: str) -> float:
+        h, m, rest = t.split(":")
+        s, ms = rest.split(",")
+        return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
+
+    out = []
+    for block in text.strip().split("\n\n"):
+        _, times, body = block.split("\n", 2)
+        a, b = times.split(" --> ")
+        out.append((secs(a), secs(b), body))
+    return out
+
+
+def test_script_paced_export_pauses_and_srt_cues(store, blobs):
+    gen, segs, clips = paced_generation(store, blobs)
+    keys = build_exports(store, blobs, gen["id"], voice="Heart")
+    audio, sr = sf.read(str(blobs.local_path(keys["wav"])), dtype="float32")
+    doc = json.loads(blobs.get(keys["json"]))
+    entries = doc["segments"]
+    assert len(entries) == 4
+    assert [e["pause_after_ms"] for e in entries] == [350, 900, 800, 0]
+    # the joints carry 350, 900 and 800 ms of silence (±1 sample)
+    for e, nxt, ms in zip(entries, entries[1:], (350, 900, 800), strict=False):
+        assert abs(round((nxt["start"] - e["end"]) * SR) - ms * SR / 1000) <= 1
+        gap = audio[int(round(e["end"] * SR)) + 1 : int(round(nxt["start"] * SR)) - 1]
+        assert np.all(np.abs(gap) < 1e-4)
+    total = sum(len(c) for c in clips) + int(2.05 * SR)
+    assert abs(len(audio) - total) <= 1
+    cues = _cues(blobs.get(keys["srt"]).decode())
+    assert [c[2] for c in cues] == [
+        "The Ganga.",
+        "It flows east.",
+        "Why?",
+        "It waits...",
+        "and then it floods.",
+        "Done.",
+    ]
+    owners = [0, 0, 1, 2, 3, 3]
+    for (a, b, _), k in zip(cues, owners, strict=True):
+        assert entries[k]["start"] - 0.001 <= a < b <= entries[k]["end"] + 0.001
+    assert all(cues[i][1] <= cues[i + 1][0] + 0.001 for i in range(len(cues) - 1))
+    # the inner cut snapped into the 120 ms silence between the two bursts of segment 1
+    first = entries[0]["sentences"]
+    assert [s["text"] for s in first] == ["The Ganga.", "It flows east."]
+    assert first[0]["end"] == first[1]["start"]
+    assert 0.9 <= first[0]["end"] - entries[0]["start"] <= 1.02
+    assert entries[3]["sentences"][1]["text"] == "Done."
+
+
+def test_legacy_generation_uniform_pause(store, blobs):
+    gen, segs = done_generation(store, blobs, durations=(1.0, 2.0, 1.5), pause_ms=420)
+    keys = build_exports(store, blobs, gen["id"], voice="Heart")
+    clips = [sf.read(str(blobs.local_path(s["audio_blob"])), dtype="float32")[0] for s in segs]
+    v2 = concatenate(clips, SR, 420)  # a single int: the version-2 uniform pause
+    assert blobs.get(keys["wav"]) == io.wav_bytes(v2.audio, SR)
+    texts = [s["text"] for s in segs]
+    expected = {
+        "generation_id": gen["id"],
+        "title": "Chapter 1",
+        "voice": "Heart",
+        "sample_rate": SR,
+        "duration": round(v2.duration_s, 3),
+        "segments": [
+            {"index": i, "text": t, "start": a, "end": b}
+            for i, (t, (a, b)) in enumerate(zip(texts, v2.timings(), strict=True), start=1)
+        ],
+    }
+    assert json.loads(blobs.get(keys["json"])) == expected
+    assert blobs.get(keys["srt"]).decode() == srt(v2.timings(), texts)
+
+
+def test_changing_one_pause_changes_the_hash(store, blobs):
+    _, segs, _ = paced_generation(store, blobs)
+    h = segments_hash(segs, 300, SR)
+    changed = [dict(s) for s in segs]
+    changed[1]["pause_after_ms"] = 450
+    assert h != segments_hash(changed, 300, SR)
+
+
+def test_concatenate_pause_sequence_and_validation():
+    n = concatenate([tone(0.5), tone(0.5), tone(0.5)], SR, [100, 250, 999])
+    assert n.spans == [(0, 12000), (14400, 26400), (32400, 44400)]
+    assert concatenate([tone(0.5), tone(0.5)], SR, 300).spans == concatenate([tone(0.5), tone(0.5)], SR, [300]).spans
+    with pytest.raises(ValueError):
+        concatenate([tone(0.5), tone(0.5), tone(0.5)], SR, [100])
+
+
+def test_sentence_spans_char_share_snap_and_order():
+    from voiceloom.audio.export import sentence_spans
+
+    audio = speechy([1.0, 1.0], gap=0.2)  # the silence is at 1.0..1.2 s
+    spans = sentence_spans(audio, (0, len(audio)), ["Aaaa.", "Bbbb."], SR)
+    cut = spans[0][1]
+    assert spans[0][0] == 0 and spans[1][1] == len(audio) and spans[1][0] == cut
+    assert int(1.0 * SR) <= cut <= int(1.2 * SR)
+    # with no quiet frame in reach the cut stays at the character-share estimate, inside the span
+    flat = tone(3.0)
+    spans = sentence_spans(flat, (100, 100 + len(flat)), ["a" * 10, "b" * 20, "c" * 30], SR)
+    assert spans[0][0] == 100 and spans[-1][1] == 100 + len(flat)
+    assert all(a < b for a, b in spans) and all(spans[i][1] == spans[i + 1][0] for i in range(2))
+    tiny = sentence_spans(np.zeros(2, dtype=np.float32), (0, 2), ["a.", "b.", "c."], SR)
+    assert len(tiny) == 3 and tiny[0][0] == 0 and tiny[-1][1] == 2
+    assert sentence_spans(flat, (5, 50), ["Only one."], SR) == [(5, 50)]
