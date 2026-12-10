@@ -21,6 +21,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 import sys
 from datetime import datetime, timezone
@@ -763,11 +764,12 @@ function progressBlock(t){const p=(S.progress||{})[t.key];if(!p||t.status!=="in_
     <div class="prog-meta"><span>${p.files_total?`${p.files_done}/${p.files_total} files`:`${p.changed} files changed`}</span>
     ${p.committed?`<span class="ok">✓ committed</span>`:""}<span class="grow"></span><span title="last change in the worktree">${esc(ago)}</span></div></div>`}
 // the plan is done but no cards exist: the run is single-agent (cards come only from a team breakdown)
-function solo(){const p=((S.stages||{}).stages||[]).find(x=>x.key==="plan");return !!p&&p.state==="done"&&!(S.items||[]).length}
+function planning(){return (S.agents||[]).some(a=>a.name==="planner"&&a.status==="working")}
+function solo(){const p=((S.stages||{}).stages||[]).find(x=>x.key==="plan");return !!p&&p.state==="done"&&!(S.items||[]).length&&!planning()&&!((S.run||{}).team)}
 function preRun(){const st=(S.stages||{}).stages||[],cur=st.find(x=>x.state==="waiting")||st.find(x=>x.state==="active")||st.find(x=>x.state==="pending");
   const w=st.filter(x=>x.state==="waiting").length;
   return `<div class="pre"><h3>${!cur?"Nothing running yet":cur.state==="waiting"?`Now: ${esc(cur.label)} — waiting for you`:cur.state==="active"?`Now: ${esc(cur.label)}`:`Next: ${esc(cur.label)}`}</h3>
-    <p>${S.view?"This run has no saved task board. Its documents are in the Review tab.":solo()?"This run is in single-agent mode: one agent builds the plan step by step, so there are no story or task cards. The stages above show where it is, and the Review tab has every document. For stories, tasks and a team, start the loop with --team.":"Tasks appear here once the plan is approved. Until then, the stages above show where the run is, and the Review tab has every document the team wrote so far."}</p>
+    <p>${S.view?"This run has no saved task board. Its documents are in the Review tab.":planning()?"The planner is breaking the approved plan into stories and tasks. Cards appear here in a minute or two; screens that need a design get a Design card first, and the designer's mockup comes to you for approval.":solo()?"This run is in single-agent mode: one agent builds the plan step by step, so there are no story or task cards. The stages above show where it is, and the Review tab has every document. For stories, tasks and a team, start the loop with --team.":"Tasks appear here once the plan is approved. Until then, the stages above show where the run is, and the Review tab has every document the team wrote so far."}</p>
     <ul>${st.map(x=>`<li><span class="stg ${x.state}" style="padding:0"><span class="ic">${STICON[x.state]||""}</span></span><b>${esc(x.label)}</b><span>${esc(x.note||x.state)}</span></li>`).join("")}</ul>
     <button class="btn ${w?"ok":"ghost"}" data-tab="review">${w?`Review &amp; approve (${w})`:"Open Review"}</button></div>`}
 function renderBoard(){const ts=work();
@@ -1512,7 +1514,9 @@ RUN = "board-run.json"  # .sdlc/state/: the lead session the board started (pid,
 HEADLESS_NOTE = ("You were started from the team board, not from a chat: nobody reads this session's output. "
                  "Never wait for an answer in the chat. Every question for the person goes through the kit's gates and "
                  "escalations (they appear on the board under Needs you), and messages the person sends on the board "
-                 "reach you when a step ends. Keep going until the change is done or waits on a gate.")
+                 "reach you when a step ends. Keep going until the change is done or waits on a gate. "
+                 "Your session ends when your turn ends: ask each gate with gate.py ask in the foreground and wait for it "
+                 "to return. Never run it as a background task, and never end your turn while a gate is still open.")
 
 
 def _alive(pid: int) -> bool:
@@ -1585,7 +1589,219 @@ def stop_run(root: Path) -> dict:
             os.killpg(pid, signal.SIGTERM)
     except OSError as e:
         return {"error": f"could not stop it: {e}"}
+    _run_note(root, stopped=True)
     return {"ok": True, "message": "Stopped. Work already committed stays; start again any time."}
+
+
+_RESUME_LOCK = threading.Lock()
+
+
+def resume_run(root: Path, note: str) -> dict:
+    """The lead the board started has ended its turn (a headless session exits then). Wake the same session with a
+    note, so a gate decision or a board message carries the run on without anyone at a terminal."""
+    import re, shutil
+    with _RESUME_LOCK:
+        cur = run_state(root)
+        if not cur or cur.get("alive"):
+            return {}
+        try:
+            ids = re.findall(r'"session_id":"([0-9a-f-]{36})"', (root / cur["log"]).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, KeyError):
+            ids = []
+        exe = shutil.which("claude")
+        if not ids or not exe:
+            return {}
+        logs = root / ".sdlc" / "state" / "logs"
+        log_path = logs / f"lead-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+        cmd = [exe, "-p", note, "--resume", ids[-1], "--permission-mode", "auto", "--output-format", "stream-json",
+               "--verbose", "--append-system-prompt", HEADLESS_NOTE]
+        flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        with open(log_path, "w", encoding="utf-8") as out:
+            proc = subprocess.Popen(cmd, cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **flags)
+        d = {k: v for k, v in cur.items() if k != "alive"}
+        d.update(pid=proc.pid, log=str(log_path.relative_to(root)), resumed=int(cur.get("resumed") or 0) + 1, stopped=False, told="")
+        (root / ".sdlc" / "state" / RUN).write_text(json.dumps(d, indent=2), encoding="utf-8")
+        try:
+            from sdlc_core import audit
+            audit(root, "board-resume", note=note[:200])
+        except Exception:
+            pass
+        return {"ok": True}
+
+
+def _recent_steps(root: Path, n: int = 12) -> list[str]:
+    """The lead's last few actions, from the log of the session the board started."""
+    try:
+        lines = (root / run_state(root)["log"]).read_text(encoding="utf-8", errors="replace").splitlines()[-400:]
+    except (OSError, KeyError):
+        return []
+    out = []
+    for ln in lines:
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if d.get("type") != "assistant":
+            continue
+        for b in (d.get("message") or {}).get("content") or []:
+            if b.get("type") == "text" and b.get("text", "").strip():
+                out.append("said: " + " ".join(b["text"].split())[:300])
+            elif b.get("type") == "tool_use":
+                i = b.get("input") or {}
+                out.append("did: " + " ".join(str(i.get("description") or i.get("file_path") or i.get("command") or b.get("name")).split())[:200])
+    return out[-n:]
+
+
+ONE_SHOT = ("planner", "architect")  # run once and never read messages
+
+
+def quick_reply(root: Path, board: Board, mid: int, text: str, who: str = "lead") -> dict:
+    """The lead is in the middle of a step and reads its messages only between steps. So the person is not left
+    waiting, a short side call answers now, in the lead's name, from what the run is doing. A question it can answer
+    is marked read; an instruction stays unread so the lead still acts on it when its step ends."""
+    import shutil, tempfile
+    exe = shutil.which("claude")
+    if not exe:
+        return {}
+    lead = (read_attention(root).get("lead") or {})
+    steps = _recent_steps(root) if who == "lead" else []
+    state = f"{lead.get('state', 'unknown')} since {lead.get('ts', '?')}"
+    if who != "lead":
+        with board.conn() as c:
+            row = c.execute("SELECT status, activity FROM agents WHERE name=?", (who,)).fetchone()
+            steps = [f"{r[0]} {r[1]}" for r in c.execute(
+                "SELECT ts, substr(text,1,220) FROM events WHERE actor=? ORDER BY id DESC LIMIT 12", (who,)).fetchall()][::-1]
+        state = f"{row[0]}: {row[1]}" if row else "not running"
+    extra = (f"You answer for the {who} agent. It runs once and cannot receive instructions: if the person wants "
+             "something changed, tell them to send it to @lead, and set handled to true. ") if who in ONE_SHOT else \
+            (f"You answer for the {who} agent. " if who != "lead" else "")
+    gates = {}
+    for g in (root / ".sdlc" / "state" / "gates").glob("*.json"):
+        try:
+            gates[g.stem] = {k: v.get("status") for k, v in json.loads(g.read_text(encoding="utf-8")).items()}
+        except (OSError, ValueError, AttributeError):
+            pass
+    prompt = (extra + "You answer for an agent of a software run while it is busy in a long step. "
+              "Reply to the person's message in 1-3 plain sentences using only the facts below; never invent progress. "
+              "If the message asks for something to be changed or done, say the lead will pick it up when its current "
+              "step ends, and set handled to false. If it is only a question you fully answered, set handled to true.\n"
+              'Return only JSON: {"reply": "...", "handled": true|false}\n\n'
+              f"Agent state: {state}\n"
+              f"Approvals so far: {json.dumps(gates)}\n"
+              "The agent's latest actions (oldest first):\n- " + "\n- ".join(steps or ["(none logged yet)"]) +
+              f"\n\nThe person's message: {text[:1500]}")
+    try:
+        r = subprocess.run([exe, "-p", prompt, "--model", "haiku", "--output-format", "json", "--max-turns", "1"],
+                           cwd=tempfile.gettempdir(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        res = str(json.loads(r.stdout).get("result") or "")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    m = re.search(r"\{.*\}", res, re.S)
+    try:
+        d = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        d = {}
+    reply = str(d.get("reply") or "").strip() or res.strip()
+    if not reply:
+        return {}
+    handled = d.get("handled") is True
+    board.send(who, "human", reply[:1200] + f"  (quick reply while the {who} works)", None, mid)
+    if handled or who in ONE_SHOT:
+        with board.conn() as c:
+            c.execute("UPDATE messages SET read=1 WHERE id=?", (mid,))
+    return {"ok": True, "handled": handled}
+
+
+_AUTH_RE = re.compile(r"Failed to authenticate|OAuth session|Invalid API key|Please run /login|authentication_error", re.I)
+_LIMIT_RE = re.compile(r"usage limit|rate limit|rate_limit|overloaded|limit reached|out of extra usage", re.I)
+AUTO_RESUMES_PER_HOUR = 3
+
+
+def _run_note(root: Path, **kw) -> None:
+    f = root / ".sdlc" / "state" / RUN
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    d.update(kw)
+    f.write_text(json.dumps(d, indent=2), encoding="utf-8")
+
+
+def watch_lead_once(root: Path, review, board: Board, now: float | None = None) -> str:
+    """The lead the board started is not running. Say why, and carry on when that is safe:
+    login expired -> tell the person once; usage limit -> tell once, try again every 10 minutes;
+    a gate is waiting or the change is done -> nothing; anything else (a crash, a turn that just ended) ->
+    resume the same session, at most AUTO_RESUMES_PER_HOUR times, then ask the person."""
+    now = now or time.time()
+    cur = run_state(root)
+    if not cur or cur.get("alive") or cur.get("stopped"):
+        return "idle"
+    try:
+        tail = (root / cur["log"]).read_text(encoding="utf-8", errors="replace")[-6000:]
+    except (OSError, KeyError):
+        tail = ""
+    auto = [x for x in (cur.get("auto") or []) if now - x < 3600]
+
+    def tell(kind: str, text: str) -> None:
+        if cur.get("told") != kind:
+            board.send("board", "human", text)
+            _run_note(root, told=kind)
+
+    if _AUTH_RE.search(tail):
+        tell("auth", "The lead stopped because the Claude login expired. In Terminal run: claude auth login. "
+                     "Then send any message here and the run continues where it stopped.")
+        return "auth"
+    limited = bool(_LIMIT_RE.search(tail[-1500:]))
+    if limited:
+        tell("limit", "The lead stopped at Claude's usage limit. The board tries again every 10 minutes; nothing is lost.")
+        if auto and now - auto[-1] < 600:
+            return "limit-wait"
+    else:
+        try:
+            st = [s.get("state") for s in (review.stages(None).get("stages") or [])] if review else []
+        except Exception:
+            st = []
+        if "waiting" in st:
+            return "gate"
+        if st and all(s in ("done", "skipped") for s in st):
+            return "done"
+        if len(auto) >= AUTO_RESUMES_PER_HOUR:
+            tell("stuck", f"The lead stopped {AUTO_RESUMES_PER_HOUR} times in an hour and the board has stopped restarting it. "
+                          "Open its Live tab to see the last error, then send a message here to try again.")
+            return "stuck"
+        if auto and now - auto[-1] < 60:
+            return "wait"
+    r = resume_run(root, "Your session ended before the change was finished. Check gate.py status and your board messages, "
+                         "then continue /sdlc:loop from where it stopped.")
+    if r.get("ok"):
+        _run_note(root, auto=auto + [now], told="" if not limited else "limit")
+        return "resumed"
+    return "cannot"
+
+
+def watch_lead(root: Path, review, board: Board, every: float = 20.0) -> None:
+    while True:
+        time.sleep(every)
+        try:
+            watch_lead_once(root, review, board)
+        except Exception:
+            pass
+
+
+def resume_if_waiting(root: Path) -> dict:
+    """At board start: a gate was decided after the lead's session ended, so nobody heard it. Carry on."""
+    cur = run_state(root)
+    if not cur or cur.get("alive"):
+        return {}
+    try:
+        ended = (root / cur["log"]).stat().st_mtime
+        newer = [g for g in (root / ".sdlc" / "state" / "gates").glob("*.json") if g.stat().st_mtime > ended]
+    except (OSError, KeyError):
+        return {}
+    if not newer:
+        return {}
+    return resume_run(root, "A gate was decided on the board after your last turn ended. Check it with gate.py status, "
+                            "read your board messages, and continue /sdlc:loop from there.")
 
 
 def save_setup(root: Path, d: dict) -> dict:
@@ -1997,6 +2213,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 r = self.review.decide(id_, str(d.get("action") or ""), text, str(d.get("change") or "") or None,
                                        ((git(self.root, "config", "user.name") or "").strip() or "human") + " on the board")
+                if not r.get("error") and self.root:
+                    resume_run(self.root, f"The person decided a gate on the board: {str(d.get('action') or '')} {text[:500]}. "
+                                          "Check it with gate.py status and continue /sdlc:loop from there.")
             return self._json(r, 400 if r.get("error") else 200)
         if path == "/api/design":
             n = int(self.headers.get("Content-Length") or 0)
@@ -2060,6 +2279,18 @@ class Handler(BaseHTTPRequestHandler):
         if not text:
             return self._json({"error": "empty"}, 400)
         mid = self.board.send("human", str(d.get("to") or "all")[:40], text, d.get("task") or None)
+        if self.root and str(d.get("to") or "all") in ("lead", "all"):
+            woke = resume_run(self.root, "The person sent you a message on the board. Read your board messages, answer there, "
+                                         "and continue the change.")
+            busy = run_state(self.root).get("alive") or (read_attention(self.root).get("lead") or {}).get("state") == "working"
+            if not woke and busy:
+                threading.Thread(target=quick_reply, args=(self.root, self.board, mid, text), daemon=True).start()
+        elif self.root:
+            to = str(d.get("to") or "")[:40]
+            with self.board.conn() as c:
+                row = c.execute("SELECT status FROM agents WHERE name=?", (to,)).fetchone()
+            if to in ONE_SHOT or (row and row[0] == "working"):
+                threading.Thread(target=quick_reply, args=(self.root, self.board, mid, text, to), daemon=True).start()
         self._json({"id": mid})
 
 
@@ -2104,6 +2335,12 @@ def main() -> None:
         int(((Handler.cfg.get("team") or {}).get("sandbox") or {}).get("agent_port") or 0)
     if ap_port and Handler.root:
         serve_agents(a.host, ap_port, Handler.root, Path(Handler.board.path))
+    if Handler.root:
+        try:
+            resume_if_waiting(Handler.root)
+        except Exception:
+            pass
+        threading.Thread(target=watch_lead, args=(Handler.root, getattr(Handler, "review", None), Handler.board), daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

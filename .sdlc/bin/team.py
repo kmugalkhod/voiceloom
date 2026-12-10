@@ -552,6 +552,10 @@ def approve_architecture(root: Path, cfg: dict, change: Path, who: str, note: st
     st.update(result="approved", approved_by=who)
     sf.parent.mkdir(parents=True, exist_ok=True)
     sf.write_text(json.dumps(st, indent=2), encoding="utf-8")
+    try:  # the card must not keep saying it waits for an approval that was given
+        Board().upsert_agent("architect", status="idle", activity=f"architecture approved by {who}")
+    except Exception:
+        pass
     Board().event(None, "human", "design", f"architecture approved by {who}" + (f": {note}" if note else ""))
     audit(root, "architecture-approved", change=change.name, by=who)
     if cfg["pipeline"].get("commit", True):

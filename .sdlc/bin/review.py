@@ -200,7 +200,17 @@ class Review:
         if (ch / "breakdown.json").is_file() or tasks:
             add("plan", "Plan", "done", f"{len(tasks)} tasks" if tasks else "")
         else:
-            doc("plan", "Plan", "plan.md")
+            # a team run: after the plan is approved the planner splits it into stories and tasks; nothing is built
+            # until those exist, so the run is still in Plan, not in Build
+            try:
+                team_run = bool(json.loads((self.root / ".sdlc" / "state" / "board-run.json").read_text(encoding="utf-8")).get("team"))
+            except (OSError, ValueError):
+                team_run = False
+            splitting = team_run and ch.name == self.current_change() and fs("plan.md") in ok
+            if splitting:
+                add("plan", "Plan", "active", "splitting into stories and tasks")
+            else:
+                doc("plan", "Plan", "plan.md")
         if designs:
             w = any(d["status"] == "review" and not str(d.get("qa_by") or "").startswith("approved") for d in designs)
             dn = all(d["status"] == "done" or str(d.get("qa_by") or "").startswith("approved") for d in designs)
@@ -213,7 +223,7 @@ class Review:
             add("qa", "QA", "done" if done_t == len(tasks) else "active" if inq or done_t else "pending",
                 f"{inq} testing" if inq else "")
         else:
-            add("build", "Build", "active" if fs("plan.md") in ok else "pending")
+            add("build", "Build", "active" if fs("plan.md") in ok and not any(s["key"] == "plan" and s["state"] == "active" for s in st) else "pending")
             add("qa", "QA", "pending")
         doc("review", "Review", "review.md")
         if (g.get("review") or {}).get("status") == "approved" or fs("review.md") in ok:
