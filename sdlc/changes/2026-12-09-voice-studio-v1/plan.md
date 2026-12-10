@@ -400,3 +400,8 @@ streams once step 1 is in.
   uses `historyOrbStyle` in `HistoryTable.tsx`, the same hash as T-9's `orbStyle` (VoiceCard, not on integration
   yet). Fold both into one helper once T-9 merges. The page states follow the search the data was loaded for, so
   clearing a search does not flash the empty-library state.
+- 2026-12-10 — T-36 follow-up (dev-2, lead): `segments_hash` now includes `EXPORT_FORMAT_VERSION` (2 = 192 kbps MP3
+  at 44.1 kHz), so exports cached by the old 160 kbps encoder are rebuilt on the next download. Bump it whenever
+  an encoder changes. Test: `test_export_format_version_is_part_of_the_hash`. The lead also asked to add T-36 to
+  the `data-task` of the mockup frame "Studio – done, playing, export open", the frame that shows the MP3
+  "192 kbps" label, so fidelity has a frame to check T-36 against. Only that attribute changed.

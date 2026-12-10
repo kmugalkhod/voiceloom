@@ -30,6 +30,9 @@ from voiceloom.errors import AppError
 FORMATS = ("wav", "mp3", "json", "srt")
 # 192 kbps needs MPEG-1 (32/44.1/48 kHz); MPEG-2 at the engines' 24 kHz caps at 160 kbps.
 MP3_SAMPLE_RATE = 44_100
+# Part of segments_hash: bump it whenever the encoders change, so cached exports get rebuilt.
+# 2: MP3 at 44.1 kHz / 192 kbps (T-36); version 1 MP3s were 160 kbps at 24 kHz.
+EXPORT_FORMAT_VERSION = 2
 FADE_S = 0.005
 DEFAULT_PAUSE_MS = 300
 MEDIA_TYPES = {
@@ -60,12 +63,15 @@ def pause_ms_of(generation: dict[str, Any]) -> int:
         return DEFAULT_PAUSE_MS
 
 
-def segments_hash(segments: Sequence[dict[str, Any]], pause_ms: int, sample_rate: int) -> str:
-    """sha256 over (segment id, take, idx) in order, plus pause_ms and the sample rate."""
+def segments_hash(
+    segments: Sequence[dict[str, Any]], pause_ms: int, sample_rate: int, version: int | None = None
+) -> str:
+    """sha256 over (segment id, take, idx) in order, plus pause_ms, the sample rate and the export format version."""
     h = hashlib.sha256()
     for seg in sorted(segments, key=lambda s: (s["idx"], s["id"])):
         h.update(f"{seg['id']}|{seg['take']}|{float(seg['idx'])!r}\n".encode())
-    h.update(f"pause={int(pause_ms)}|sr={int(sample_rate)}".encode())
+    v = EXPORT_FORMAT_VERSION if version is None else version
+    h.update(f"pause={int(pause_ms)}|sr={int(sample_rate)}|v={int(v)}".encode())
     return h.hexdigest()
 
 
