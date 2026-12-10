@@ -372,6 +372,17 @@ Rules:
   so UI tasks wait for the design approval and everything else starts at once.
 - Keep the skeleton and all backend/API/data tasks "ui": false and free of page, template, CSS or static files:
   put the first page/HTML shell in a UI task of its own. Otherwise the whole build waits for the design.
+- Decide whether each UI task needs a NEW design. First read DESIGN.md (if it exists) and the earlier mockups
+  (sdlc/changes/*/design/mockup.html and design-notes.md), so you know which screens, components and states are
+  already designed. Then on every "ui": true task set "design":
+  "new" when it adds a screen, a step in a flow, or a component or state that is not designed yet, or changes a
+  layout people already know;
+  "existing" when it only reuses what is already designed: a field, button, column, filter, message or copy on an
+  existing screen, wiring an existing screen to a new or changed API, or a fix. The developer builds those straight
+  from DESIGN.md and no designer or design approval is involved.
+  With no DESIGN.md and no UI in the repo, every UI task is "new". When unsure, "new".
+  Non-UI tasks get "design": "none". Add a top-level "design_reason": one plain sentence for the person on why a
+  new design is or is not needed.
 - If the change touches navigation, the app shell or shared components (sidebar, header, logo, breadcrumbs, icons,
   dropdowns, charts), add one "ui": true task "Shell and shared components match the approved design" that owns
   those files — otherwise nobody owns them and they drift from the mockup.
@@ -380,10 +391,11 @@ Rules:
   .env.example (no secrets in it); never .env.
 
 Do not write any files. Reply with ONLY the breakdown as one JSON object in a ```json block, exactly this shape:
-{{"epic": {{"title": "...", "description": "..."}}, "ui": true, "human": [],
+{{"epic": {{"title": "...", "description": "..."}}, "ui": true, "design_reason": "...", "human": [],
   "stories": [{{"id": "S1", "title": "...", "description": "...", "acceptance": ["..."],
                "tasks": [{{"id": "T1", "title": "...", "description": "...", "files": ["..."],
-                          "acceptance": ["..."], "qa": "...", "check": "normal", "ui": false, "depends_on": []}}]}}]}}
+                          "acceptance": ["..."], "qa": "...", "check": "normal", "ui": false, "design": "none",
+                          "depends_on": []}}]}}]}}
 """
 
 
@@ -785,8 +797,15 @@ def task_depth(cfg: dict, t: dict) -> str:
     return "deep" if any(matches_any(f, globs) for f in t.get("files") or []) else "normal"
 
 
+REUSE_DESIGN = ("\n\nDESIGN: no new design for this task. Build it from DESIGN.md and the screens that already exist, "
+                "reusing their components, tokens and states. If it turns out to need a screen, component or state that "
+                "DESIGN.md does not have, do not invent one: report the task blocked with \"needs design\".")
+
+
 def load_breakdown(root: Path, cfg: dict, change: Path, data: dict, devs: int) -> None:
     b = Board()
+    world0 = ui_world(root, cfg)[0]
+    reuse_tasks: list[str] = []
     sha = breakdown_sha(data)
     if b.items(type_="epic"):
         m = b.meta()
@@ -823,13 +842,17 @@ def load_breakdown(root: Path, cfg: dict, change: Path, data: dict, devs: int) -
         sk = b.add_item("story", s["title"], e, description=s.get("description", ""),
                         acceptance=s.get("acceptance", []))
         for t in s.get("tasks", []):
-            desc = t.get("description", "") + (f"\n\nQA: {t['qa']}" if t.get("qa") else "")
-            tk = b.add_item("task", t["title"], sk, description=desc, acceptance=t.get("acceptance", []),
-                            files=t.get("files", []))
-            idmap[t["id"]] = tk
             # the planner's explicit flag wins; file globs only decide when it said nothing
             is_ui = bool(t["ui"]) if "ui" in t else \
                 any(matches_any(f, cfg["team"]["design"]["ui_globs"]) for f in t.get("files", []))
+            # a UI task reuses the existing design only when the planner said so AND a design exists to reuse
+            reuse = is_ui and world0 == "brownfield" and str(t.get("design") or "").strip().lower() == "existing"
+            desc = t.get("description", "") + (f"\n\nQA: {t['qa']}" if t.get("qa") else "") + (REUSE_DESIGN if reuse else "")
+            tk = b.add_item("task", t["title"], sk, description=desc, acceptance=t.get("acceptance", []),
+                            files=t.get("files", []))
+            idmap[t["id"]] = tk
+            if reuse:
+                reuse_tasks.append(tk)
             pending.append((tk, t.get("depends_on", []), is_ui))
             if str(t.get("qa", "")).strip().lower() in ("none", "skip", "-", "n/a") and not is_ui:
                 no_qa.append(tk)
@@ -849,8 +872,14 @@ def load_breakdown(root: Path, cfg: dict, change: Path, data: dict, devs: int) -
     pending = [(tk, d, ui and tk not in freed) for tk, d, ui in pending]
     # design: a designer agent designs every UI task before it is built (backend tasks don't wait)
     dmode = cfg["team"]["design"]["mode"]
+    all_ui = [tk for tk, _d, is_ui in pending if is_ui]
+    if dmode != "always":  # tasks that reuse the existing design are built straight from DESIGN.md
+        pending = [(tk, d, ui and tk not in reuse_tasks) for tk, d, ui in pending]
     ui_tasks = [tk for tk, _d, is_ui in pending if is_ui]
-    need = dmode == "always" or (dmode == "auto" and (bool(data.get("ui")) or bool(ui_tasks)))
+    reused = [tk for tk in all_ui if tk not in ui_tasks]
+    need = dmode == "always" or (dmode == "auto" and (bool(ui_tasks) or (bool(data.get("ui")) and not all_ui)))
+    why = " ".join(str(data.get("design_reason") or "").split())[:300]
+    b.set_meta(design_need={"new": ui_tasks if need else [], "existing": reused, "reason": why, "mode": dmode})
     design_key = None
     if need:
         world, evidence = ui_world(root, cfg)
@@ -880,7 +909,9 @@ def load_breakdown(root: Path, cfg: dict, change: Path, data: dict, devs: int) -
             b.followup(str(h["title"]), "planner", owner="human", why=str(h.get("why") or ""))
     b.event(None, "lead", "system", f"plan loaded: {len(data['stories'])} stories, {len(pending)} tasks, "
                                     f"{devs} developers" + (f", design {design_key} first for {len(ui_tasks)} UI task(s)"
-                                                            if design_key else ", no UI — no designer needed"))
+                                                            if design_key else ", no designer needed")
+            + (f"; {len(reused)} UI task(s) reuse the existing design ({', '.join(reused)})" if reused else "")
+            + (f" — {why}" if why else ""))
 
 
 def print_tree(b: Board) -> None:

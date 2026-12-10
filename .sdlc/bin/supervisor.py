@@ -189,12 +189,15 @@ def check(root: Path, cfg: dict, board=None, now: float | None = None) -> list[d
                 continue
             seen[fid] = now
             msg = smart_hint(root, cfg, agent, f, acts) or MSG[f["kind"]].format(**f["vars"])
+            # finished work that nobody picked up is a fact, not advice: the lead is always woken for it, in any mode,
+            # otherwise the team sits idle until the lead happens to look
+            mode = "act" if f["kind"] == "silent_done" else sup["mode"]
             item = {"agent": agent, "kind": f["kind"], "detail": f["detail"], "message": msg,
-                    "to": f.get("to", agent), "mode": sup["mode"], **({"do": f["do"]} if f.get("do") else {})}
+                    "to": f.get("to", agent), "mode": mode, **({"do": f["do"]} if f.get("do") else {})}
             whom = "the lead" if item["to"] == "lead" else agent
-            verb = "told" if sup["mode"] == "act" else "would tell"
+            verb = "told" if mode == "act" else "would tell"
             board.event((job.get("keys") or [None])[0], "supervisor", "comment", f"🧭 {verb} {whom}: {msg}")
-            audit(root, "supervisor", agent=agent, kind=f["kind"], mode=sup["mode"])
+            audit(root, "supervisor", agent=agent, kind=f["kind"], mode=mode)
             new.append(item)
     p = state_path(root, "supervisor.json")
     p.parent.mkdir(parents=True, exist_ok=True)

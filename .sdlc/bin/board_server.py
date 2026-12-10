@@ -102,6 +102,8 @@ h1{margin:0;font-size:15px;font-weight:700;letter-spacing:-.01em;white-space:now
 .runsel{height:30px;max-width:260px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:600 12px/1 inherit;padding:0 8px}
 .yolo{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 10px 0 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);
   color:var(--muted);font:700 12px/1 inherit;cursor:pointer;flex:none;letter-spacing:.04em}
+.yolobar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 16px 10px;padding:9px 14px;border-radius:12px;border:1px solid var(--amber);background:color-mix(in srgb,var(--amber) 10%,var(--panel2));font-size:13px;line-height:1.45}
+.yolobar b{color:var(--amber)} .yolobar .grow{flex:1;min-width:220px} .yolobar[hidden]{display:none} body.hist .yolobar{display:none}
 .yolo i{width:30px;height:18px;border-radius:99px;background:var(--line2);position:relative;transition:background .15s}
 .yolo i:after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
 .yolo[aria-checked="true"]{color:var(--amber);border-color:var(--amber);background:color-mix(in srgb,var(--amber) 10%,var(--panel2))}
@@ -513,6 +515,7 @@ pre.desc{white-space:pre-wrap;margin:0;font:inherit;color:var(--muted)}
 </header>
 <div class="inbox" id="inbox" role="dialog" aria-label="Needs you" hidden></div>
 <div class="stages" id="stages" aria-label="Where the run is"></div>
+<div class="yolobar" id="yolobar" role="status" hidden></div>
 <div class="histnote" id="histnote"></div>
 <div id="banner"></div>
 <div id="now" class="now" aria-live="polite"></div>
@@ -675,6 +678,8 @@ function renderStages(){const st=(S.stages||{}).stages||[];
     title="${esc(x.label)}: ${esc(x.state)}${x.note?" · "+esc(x.note):""}"><span class="ic">${STICON[x.state]||""}</span>${esc(x.label)}${x.note?` <small>${esc(x.note)}</small>`:""}</button>`).join("");
   $("histnote").textContent=S.view?`You are looking at an earlier run (${S.view}). It is read-only — pick the live run above to act.`:""}
 function renderControls(){const c=S.controls||{};$("yolo").setAttribute("aria-checked",!!c.yolo);
+  const ya=c.auto_approved||[],yb=$("yolobar");yb.hidden=!c.yolo&&!ya.length;
+  if(!yb.hidden)yb.innerHTML=`<span class="grow">${c.yolo?"<b>YOLO is on.</b> Approvals pass by themselves; nothing waits for you.":"<b>YOLO is off</b> now, but earlier approvals passed by themselves."} ${ya.length?`Approved for you in this run: ${ya.map(x=>esc(x.what)).join(", ")}.`:"Nothing has been approved for you in this run yet."}</span><button class="btn ghost" data-tab="review">Read them in Review</button>${c.yolo?`<button class="btn ghost" id="yoloOff">Turn YOLO off</button>`:""}`;
   const r=S.run||{};$("stopRun").hidden=!r.alive||!!S.view;$("newRun").hidden=!!r.alive||!!S.view;
   if(r.alive)$("stopRun").title=`Started from the board ${dur(S.now-r.started)} ago: ${r.idea}`}
 function renderRuns(){const sel=$("runSel"),rs=S.runs||[],sig=JSON.stringify(rs)+(S.view||"");if(sel.dataset.sig===sig)return;sel.dataset.sig=sig;
@@ -798,9 +803,12 @@ function renderList(){const ts=work();const groups=[];
 
 /* team: agent cards (the lead first), state from the board and the lead's hooks */
 function agentList(){const out=[],att=(S.attention||{}).lead,lv=(S.live||{}).lead;
-  if(att||lv){const st=att?att.state:"idle";
+  if(att||lv){let st=att?att.state:"idle";
+    const busyTeam=(S.agents||[]).filter(a=>BUSY.includes(a.status)&&a.role!=="planner"&&a.role!=="architect");
+    const teamNote=st==="idle"&&busyTeam.length?`Running the team: ${busyTeam.map(a=>a.name+(a.item_key?" on "+a.item_key:"")).join(", ")}. It merges finished work and hands out the next tasks.`:"";
+    if(teamNote)st="working";
     out.push({name:"lead",label:"Lead",role:"your Claude Code session",state:st==="needs"?"needs":st==="working"?"working":"idle",
-      note:att?att.note:(lv?lv.text:""),since:att&&att.since?att.since:null,key:null,lead:true})}
+      note:teamNote||(att?att.note:(lv?lv.text:"")),since:teamNote?null:(att&&att.since?att.since:null),key:null,lead:true})}
   const esc_=S.meta.escalated||[];
   for(const a of S.agents){if(a.role==="planner"&&!BUSY.includes(a.status))continue;
     const ck=curKey(a),j=jobOf(a.name),busy=BUSY.includes(a.status);
@@ -977,7 +985,7 @@ document.addEventListener("click",e=>{
   const lf=e.target.closest("[data-left]");if(lf){left=lf.dataset.left;document.querySelectorAll("[data-left]").forEach(b=>b.setAttribute("aria-selected",b.dataset.left===left));
     $("team").hidden=left!=="team";$("nav").hidden=left!=="stories";store.set("sdlc-board-left",left);return}
   const sg=e.target.closest("[data-stage]");if(sg){setTab("review",STAGE_DOC(sg.dataset.stage));return}
-  if(e.target.closest("#yolo")){toggleYolo();return}
+  if(e.target.closest("#yolo")||e.target.closest("#yoloOff")){toggleYolo();return}
   if(e.target.closest("#settings")){openSetup();return}
   if(e.target.closest("#newRun")){loadSetup().then(()=>SU&&!SU.onboarded?openSetup():openStart());return}
   if(e.target.closest("#setupPill")){loadSetup().then(()=>openChecks());return}
@@ -1553,6 +1561,15 @@ def start_run(root: Path, idea: str, team: bool) -> dict:
     cur = run_state(root)
     if cur.get("alive"):
         return {"error": "a run started from the board is still going: stop it first"}
+    for m in re.findall(r"(?:~|/)[\w.@~+/-]*", idea):
+        try:
+            other = Path(m).expanduser().resolve()
+            if other.is_dir() and (other / ".git").exists() and other != root.resolve() and root.resolve() not in other.parents:
+                return {"error": f"This board belongs to {root}. Your request names another repository ({other}): a run "
+                                 f"started here would not show on this board. Open that project's board instead: "
+                                 f"cd {other} && sdlc-hq"}
+        except (OSError, RuntimeError, ValueError):
+            pass
     exe = shutil.which("claude")
     if not exe:
         return {"error": "Claude Code (claude) is not on PATH for the board; start the board from a terminal where it is"}
@@ -1602,7 +1619,7 @@ def resume_run(root: Path, note: str) -> dict:
     import re, shutil
     with _RESUME_LOCK:
         cur = run_state(root)
-        if not cur or cur.get("alive"):
+        if not cur or cur.get("alive") or cur.get("stopped"):
             return {}
         try:
             ids = re.findall(r'"session_id":"([0-9a-f-]{36})"', (root / cur["log"]).read_text(encoding="utf-8", errors="replace"))
@@ -2123,7 +2140,30 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         c = read_controls(self.root)
         return {"yolo": yolo(self.root), "models": phase_models(self.root), "choices": load_config(self.root).get("model_choices") or [],
-                "updated_by": c.get("updated_by", ""), "updated_at": c.get("updated_at", "")}
+                "updated_by": c.get("updated_by", ""), "updated_at": c.get("updated_at", ""),
+                "auto_approved": self.auto_approved(), "root": str(self.root)}
+
+    def auto_approved(self) -> list[dict]:
+        """Every approval of the live run that passed by itself (YOLO or auto_approve), so the person can see what was
+        decided for them: [{what, at}]."""
+        out = []
+        try:
+            ch = self.review.current_change() if getattr(self, "review", None) else ""
+            g = json.loads((self.root / ".sdlc" / "state" / "gates" / f"{ch}.json").read_text(encoding="utf-8")) if ch else {}
+        except (OSError, ValueError):
+            g = {}
+        for kind, e in g.items():
+            if isinstance(e, dict) and e.get("status") == "approved" and (
+                    str(e.get("by") or "").startswith("YOLO") or "automatically" in str(e.get("text") or "")):
+                out.append({"what": kind.replace("design:", "design ").replace("escalated:", "stuck task "), "at": e.get("decided") or ""})
+        try:
+            with self.board.conn() as c:
+                for r in c.execute("SELECT item_key, ts FROM events WHERE kind='design' AND text LIKE 'APPROVED: approved automatically%'"):
+                    if r[0] and not any(o["what"] == f"design {r[0]}" for o in out):
+                        out.append({"what": f"design {r[0]}", "at": r[1]})
+        except Exception:
+            pass
+        return out
 
     def review_summary(self) -> dict:
         try:
@@ -2320,9 +2360,25 @@ def main() -> None:
         Handler.root = Handler.board.path.parent.parent.parent
     if Handler.root and (Handler.root / ".git").exists():
         Handler.review = Review(Handler.root, Handler.cfg, Handler.board)
-    try:
-        srv = QuietServer((a.host, port), Handler)
-    except OSError:  # started twice (e.g. by /sdlc:loop and again by /sdlc:team): the one running is fine
+    srv, mine = None, str(Handler.root)
+    for port in ([port] if a.port else range(port, port + 20)):
+        try:
+            srv = QuietServer((a.host, port), Handler)
+            break
+        except OSError:
+            import urllib.request
+            try:
+                with urllib.request.urlopen(f"http://{a.host}:{port}/api/controls", timeout=3) as r:
+                    other = str(json.loads(r.read() or b"{}").get("root") or "")
+            except Exception:
+                other = "?"
+            if other == mine:  # started twice (e.g. by /sdlc:loop and again by /sdlc:team): the one running is fine
+                break
+            if other and other != "?":
+                print(f"port {port} shows the board of another project ({other}); trying the next port", flush=True)
+            elif a.port:
+                break
+    if srv is None:
         import urllib.request
         try:
             with urllib.request.urlopen(f"http://{a.host}:{port}/api/controls", timeout=3):
