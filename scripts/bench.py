@@ -4,13 +4,21 @@
 Usage: .venv/bin/python scripts/bench.py [--sentences 8] [--ref clip.wav --ref-text "..."]
 Without --ref it downloads a public-domain LibriVox clip and transcribes it with Whisper for the clone run.
 Paste the output into review.md.
+
+Clone-quality check (NFR-1, AC-17; manual only, loads the real models):
+  .venv/bin/python scripts/bench.py --compare script.txt --voice <cloned voice id> [--data <data folder>]
+synthesizes each segment of the script with the prepared clone (its ref.wav/ref.json and seed), transcribes each
+take with Whisper, and prints the word differences against the script plus the count of leading stray "A"/"uh".
 """
 
 from __future__ import annotations
 
 import argparse
+import difflib
 import gc
+import inspect
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,6 +32,42 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 from voiceloom.config import Settings  # noqa: E402
+
+STRAY_WORDS = frozenset({"a", "uh", "um", "ah", "er"})  # fillers a clone may prepend (AC-17 counts "A" and "uh")
+
+
+def _words(text: str) -> list[str]:
+    """Lower-case words without punctuation (apostrophes kept), for comparing a script with a transcript."""
+    return re.findall(r"[a-z0-9]+(?:'[a-z0-9]+)*", text.lower().replace("’", "'"))
+
+
+def _leading_fillers(words: list[str]) -> int:
+    n = 0
+    while n < len(words) and words[n] in STRAY_WORDS:
+        n += 1
+    return n
+
+
+def compare_words(script: str, heard: str) -> dict[str, object]:
+    """Compare one script segment with what Whisper heard in its take. Pure: no I/O, no models.
+
+    Returns `stray` (how many filler words such as "A"/"uh" the take starts with that the script does not),
+    `diffs` (each difference as "-missing", "+extra" or "~said->heard"; leading strays are counted, not listed)
+    and `match` (no differences and no stray)."""
+    want, got = _words(script), _words(heard)
+    stray = max(0, _leading_fillers(got) - _leading_fillers(want))  # the script's own leading "A" is no stray
+    rest = got[stray:]
+    diffs: list[str] = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(a=want, b=rest, autojunk=False).get_opcodes():
+        said, said_heard = " ".join(want[i1:i2]), " ".join(rest[j1:j2])
+        if op == "delete":
+            diffs.append(f"-{said}")
+        elif op == "insert":
+            diffs.append(f"+{said_heard}")
+        elif op == "replace":
+            diffs.append(f"~{said}->{said_heard}")
+    return {"stray": stray, "diffs": diffs, "match": not diffs and stray == 0}
+
 
 CLIP_URL = "https://archive.org/download/count_monte_cristo_0711_librivox/count_of_monte_cristo_001_dumas.mp3"
 SCRIPT = (
@@ -106,15 +150,70 @@ def reference(args, tmp: Path, settings: Settings) -> Path:
     return voice
 
 
+def compare(args, settings: Settings) -> None:
+    """--compare: synthesize each script segment with a prepared clone, transcribe the takes, print the diffs."""
+    import soundfile as sf
+
+    from voiceloom.engines.qwen3tts import Qwen3TTSEngine
+    from voiceloom.engines.whisper import WhisperTranscriber
+    from voiceloom.store.sqlite import SqliteMetadataStore
+    from voiceloom.text.split import split_text
+
+    if args.data:
+        settings = Settings(data=args.data)
+    store = SqliteMetadataStore(settings.db_path)
+    voice = store.get_voice(args.voice) if args.voice else None
+    store.close()
+    if voice is None or voice["kind"] != "cloned" or voice["status"] != "ready":
+        sys.exit(f"--compare needs --voice <id of a ready cloned voice> in {settings.data}")
+    folder = settings.blobs_dir / "voices" / voice["id"]
+    ref = json.loads((folder / "ref.json").read_text(encoding="utf-8"))
+    segments = split_text(args.compare.read_text(encoding="utf-8"), settings.segment_max_chars)
+    seed = voice.get("seed")
+    print(f"voice {voice['name']} ({voice['id']}), seed {seed}, reference method {ref.get('method', 'v1')}")
+
+    qwen = Qwen3TTSEngine(settings)
+    kwargs = {"seed": seed} if "seed" in inspect.signature(qwen.synthesize).parameters else {}
+    with tempfile.TemporaryDirectory() as tmp:
+        takes = []
+        for i, text in enumerate(segments, start=1):
+            out = qwen.synthesize(text, folder, **kwargs)
+            path = Path(tmp) / f"{i:03d}.wav"
+            sf.write(path, out.audio, out.sample_rate)
+            takes.append(path)
+        qwen.unload()
+        asr = WhisperTranscriber(settings)
+        heard = [asr.transcribe(path, voice["language"] or "en").text for path in takes]
+        asr.unload()
+
+    stray_total = differing = 0
+    for i, (text, said) in enumerate(zip(segments, heard, strict=True), start=1):
+        result = compare_words(text, said)
+        stray_total += int(result["stray"])  # type: ignore[call-overload]
+        if result["match"]:
+            continue
+        differing += 1
+        stray = f" [{result['stray']} leading stray]" if result["stray"] else ""
+        print(f"{i:3d}{stray} {' '.join(result['diffs'])}")  # type: ignore[arg-type]
+        print(f"     script: {text}\n     heard:  {said}")
+    print(f"{differing}/{len(segments)} segments differ; {stray_total} leading stray 'A'/'uh'")
+
+
 def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--sentences", type=int, default=8)
     p.add_argument("--ref", type=Path, help="reference clip for the clone run")
     p.add_argument("--ref-text", help="words spoken in --ref (otherwise Whisper transcribes it)")
     p.add_argument("--ref-start", type=float, default=40.0, help="seconds to skip in the clip")
     p.add_argument("--skip-clone", action="store_true")
+    p.add_argument("--compare", type=Path, metavar="SCRIPT_TXT", help="clone-quality check: see the usage above")
+    p.add_argument("--voice", help="cloned voice id for --compare")
+    p.add_argument("--data", type=Path, help="data folder for --compare (default: VOICELOOM_DATA)")
     args = p.parse_args()
     settings = Settings()
+    if args.compare:
+        compare(args, settings)
+        return
     sentences = [x.strip() + "." for x in SCRIPT.split(". ") if x.strip(". ")][: args.sentences]
     report: dict[str, object] = {"baseline_rss_mb": round(rss_mb(), 1), "sentences": len(sentences)}
 
