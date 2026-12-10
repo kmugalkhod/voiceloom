@@ -371,6 +371,10 @@ streams once step 1 is in.
   `cancelled` chip. SegmentRow (T-19, not merged yet) must render its chip through this helper.
 - 2026-12-10 — T-32 (dev-1, lead): T-32 tagged on the 'History – populated' mockup frame so fidelity can check seeded
   data; seed command set in sdlc.yaml by the lead (F-12)
+- 2026-12-10 — T-36 (dev-2, lead decision): the MP3 export is encoded at 44.1 kHz (`-ar 44100 -b:a 192k`, MPEG-1
+  layer III) so it really is the 192 kbps the export menu says. At the engines' 24 kHz an MP3 is MPEG-2, which caps
+  at 160 kbps. The WAV, timings and SRT stay at 24 kHz. `tests/test_export.py` checks the bitrate, the sample rate
+  and that the MP3 duration matches the WAV within 50 ms, all with ffprobe.
 - 2026-12-10 — T-10 (dev-1): the Voices page builds the stock licence line from the stock voices' `licence` field in
   `GET /api/voices` plus a display name per engine (`kokoro` → "Kokoro-82M"; the API has no model display name).
   Cloned voices carry `licence: null`, so the clone dialog's line (Qwen3-TTS 1.7B Base, Apache-2.0; Whisper
@@ -396,3 +400,8 @@ streams once step 1 is in.
   uses `historyOrbStyle` in `HistoryTable.tsx`, the same hash as T-9's `orbStyle` (VoiceCard, not on integration
   yet). Fold both into one helper once T-9 merges. The page states follow the search the data was loaded for, so
   clearing a search does not flash the empty-library state.
+- 2026-12-10 — T-36 follow-up (dev-2, lead): `segments_hash` now includes `EXPORT_FORMAT_VERSION` (2 = 192 kbps MP3
+  at 44.1 kHz), so exports cached by the old 160 kbps encoder are rebuilt on the next download. Bump it whenever
+  an encoder changes. Test: `test_export_format_version_is_part_of_the_hash`. The lead also asked to add T-36 to
+  the `data-task` of the mockup frame "Studio – done, playing, export open", the frame that shows the MP3
+  "192 kbps" label, so fidelity has a frame to check T-36 against. Only that attribute changed.

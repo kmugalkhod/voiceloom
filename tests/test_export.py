@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import threading
 
 import numpy as np
@@ -188,6 +189,28 @@ def test_mp3_duration_within_50ms(store, blobs):
     assert abs(probe.duration_s - 5.1) <= 0.05
 
 
+def _ffprobe_stream(path) -> dict:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=bit_rate,sample_rate",
+         "-show_entries", "format=duration", "-of", "json", str(path)],
+        capture_output=True, check=True, text=True,
+    )  # fmt: skip
+    data = json.loads(out.stdout)
+    return {**data["streams"][0], "duration": float(data["format"]["duration"])}
+
+
+def test_mp3_is_192k_at_44100_and_matches_wav_duration(store, blobs):
+    """T-36: the MP3 is 192 kbps as the export menu says (MPEG-1 at 44.1 kHz); the WAV stays at 24 kHz."""
+    gen, _ = done_generation(store, blobs)
+    keys = build_exports(store, blobs, gen["id"])
+    mp3 = _ffprobe_stream(blobs.local_path(keys["mp3"]))
+    wav = _ffprobe_stream(blobs.local_path(keys["wav"]))
+    assert int(mp3["bit_rate"]) == 192_000
+    assert int(mp3["sample_rate"]) == 44_100
+    assert int(wav["sample_rate"]) == SR
+    assert abs(mp3["duration"] - wav["duration"]) <= 0.05
+
+
 def test_srt_three_cues(store, blobs):
     gen, _ = done_generation(store, blobs)
     text = blobs.get(build_exports(store, blobs, gen["id"])["srt"]).decode()
@@ -217,6 +240,25 @@ def test_segments_hash_stable_and_sensitive(store, blobs):
     moved[2]["idx"] = 0.5
     assert h != segments_hash(moved, 300, SR)
 
+
+def test_export_format_version_is_part_of_the_hash(store, blobs, monkeypatch):
+    """T-36: bumping EXPORT_FORMAT_VERSION changes the hash, so exports cached by an older encoder are rebuilt."""
+    import voiceloom.audio.export as export_mod
+
+    gen, segs = done_generation(store, blobs)
+    assert export_mod.EXPORT_FORMAT_VERSION == 2  # 2 = 192 kbps MP3 at 44.1 kHz
+    assert segments_hash(segs, 300, SR) == segments_hash(segs, 300, SR, version=export_mod.EXPORT_FORMAT_VERSION)
+    assert segments_hash(segs, 300, SR, version=1) != segments_hash(segs, 300, SR, version=2)
+
+    build_exports(store, blobs, gen["id"])
+    calls = []
+    real = export_mod.encode_mp3
+    monkeypatch.setattr(export_mod, "encode_mp3", lambda *a, **k: calls.append(1) or real(*a, **k))
+    build_exports(store, blobs, gen["id"])
+    assert calls == []  # cached at the current version
+    monkeypatch.setattr(export_mod, "EXPORT_FORMAT_VERSION", export_mod.EXPORT_FORMAT_VERSION + 1)
+    build_exports(store, blobs, gen["id"])
+    assert calls == [1]  # a new version rebuilds the cached MP3
 
 def test_cached_until_segment_changes(store, blobs, monkeypatch):
     gen, segs = done_generation(store, blobs)
