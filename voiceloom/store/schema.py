@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS voices (
     ref_text        TEXT,
     error           TEXT,
     created_at      TEXT NOT NULL,
-    deleted_at      TEXT
+    deleted_at      TEXT,
+    seed            INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS generations (
@@ -45,7 +46,10 @@ CREATE TABLE IF NOT EXISTS segments (
     duration_s    REAL,
     take          INTEGER NOT NULL DEFAULT 0,
     rev           INTEGER NOT NULL DEFAULT 0,
-    updated_at    TEXT NOT NULL
+    updated_at    TEXT NOT NULL,
+    brk           TEXT CHECK (brk IS NULL OR brk IN
+                  ('sentence', 'question', 'ellipsis', 'clause', 'line', 'paragraph', 'end')),
+    pause_after_ms INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS jobs (
@@ -104,6 +108,37 @@ CREATE INDEX IF NOT EXISTS ix_voices_kind_deleted ON voices (kind, deleted_at);
 """
 
 
+# Columns added after v1: (table, column, type). Existing DBs get them via ALTER TABLE, without the CHECK.
+ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("voices", "seed", "INTEGER"),
+    ("segments", "brk", "TEXT"),
+    ("segments", "pause_after_ms", "INTEGER"),
+)
+
+
+def migrate(conn: sqlite3.Connection) -> list[str]:
+    """Add any missing post-v1 columns (idempotent, additive). Returns the columns added as `table.column`."""
+    added: list[str] = []
+    in_tx = conn.in_transaction
+    if not in_tx:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        for table, column, ctype in ADDED_COLUMNS:
+            existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ctype}")
+                added.append(f"{table}.{column}")
+    except BaseException:
+        if not in_tx:
+            conn.execute("ROLLBACK")
+        raise
+    else:
+        if not in_tx:
+            conn.execute("COMMIT")
+    return added
+
+
 def apply_schema(conn: sqlite3.Connection) -> None:
-    """Create every table and index (idempotent)."""
+    """Create every table and index, then migrate older DBs (idempotent)."""
     conn.executescript(SCHEMA)
+    migrate(conn)

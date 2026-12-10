@@ -26,10 +26,22 @@ PAGE_SIZE = 50
 ACTIVE_STATUSES = ("queued", "generating")
 _VOICE_FIELDS = {
     "name", "kind", "engine", "engine_voice_id", "language", "status", "sample_blob",
-    "artifacts_blob", "transcript", "ref_text", "error", "deleted_at",
+    "artifacts_blob", "transcript", "ref_text", "error", "deleted_at", "seed",
 }  # fmt: skip
 _GENERATION_FIELDS = {"title", "voice_id", "text", "settings_json", "status"}
-_SEGMENT_FIELDS = {"idx", "text", "status", "error", "audio_blob", "duration_s", "take", "rev"}
+_SEGMENT_FIELDS = {
+    "idx", "text", "status", "error", "audio_blob", "duration_s", "take", "rev", "brk", "pause_after_ms",
+}  # fmt: skip
+
+SegmentInput = str | tuple[str, str | None, int | None]
+"""A segment to insert: plain text (legacy, NULL brk/pause) or a piece (text, brk, pause_after_ms)."""
+
+
+def _piece(seg: SegmentInput) -> tuple[str, str | None, int | None]:
+    if isinstance(seg, str):
+        return seg, None, None
+    text, brk, pause = seg
+    return text, brk, (None if pause is None else int(pause))
 
 
 def derive_status(counts: dict[str, int], current: str | None = None) -> str:
@@ -166,12 +178,15 @@ class SqliteMetadataStore:
         *,
         text: str,
         voice_id: str,
-        segments: list[str],
+        segments: list[SegmentInput],
         title: str = "",
         settings: dict[str, Any] | None = None,
         id: str | None = None,
     ) -> tuple[Row, list[Row]]:
-        """Insert a generation and its segments (idx 1..N, queued, rev 1) plus the opening events."""
+        """Insert a generation and its segments (idx 1..N, queued, rev 1) plus the opening events.
+
+        Each segment is plain text or a piece (text, brk, pause_after_ms); plain text stores NULL brk/pause.
+        """
         gen_id = id or new_id()
         ts = now_iso()
         with self.transaction() as tx:
@@ -180,24 +195,43 @@ class SqliteMetadataStore:
                 "updated_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)",
                 (gen_id, title, voice_id, text, json.dumps(settings or {}), ts, ts),
             )
-            for i, seg_text in enumerate(segments, start=1):
-                self._insert_segment(tx, gen_id, float(i), seg_text, ts)
+            for i, seg in enumerate(segments, start=1):
+                seg_text, brk, pause = _piece(seg)
+                self._insert_segment(tx, gen_id, float(i), seg_text, ts, brk=brk, pause_after_ms=pause)
             gen, segs = self.refresh_generation(gen_id, force_event=True)
         return gen, segs
 
-    def _insert_segment(self, tx: sqlite3.Connection, gen_id: str, idx: float, text: str, ts: str) -> Row:
+    def _insert_segment(
+        self,
+        tx: sqlite3.Connection,
+        gen_id: str,
+        idx: float,
+        text: str,
+        ts: str,
+        *,
+        brk: str | None = None,
+        pause_after_ms: int | None = None,
+    ) -> Row:
         seg_id = new_id()
         tx.execute(
-            "INSERT INTO segments (id, generation_id, idx, text, status, take, rev, updated_at)"
-            " VALUES (?, ?, ?, ?, 'queued', 0, 1, ?)",
-            (seg_id, gen_id, idx, text, ts),
+            "INSERT INTO segments (id, generation_id, idx, text, status, take, rev, updated_at, brk, pause_after_ms)"
+            " VALUES (?, ?, ?, ?, 'queued', 0, 1, ?, ?, ?)",
+            (seg_id, gen_id, idx, text, ts, brk, pause_after_ms),
         )
         seg = self.get_segment(seg_id)
         assert seg is not None
         events.append_event(tx, gen_id, "segment", {**events.segment_payload(seg), "text": seg["text"]})
         return seg
 
-    def insert_segment(self, generation_id: str, text: str, *, after_id: str | None = None) -> Row:
+    def insert_segment(
+        self,
+        generation_id: str,
+        text: str,
+        *,
+        after_id: str | None = None,
+        brk: str | None = None,
+        pause_after_ms: int | None = None,
+    ) -> Row:
         """Insert a segment after `after_id` (or first) with a REAL rank between its neighbours."""
         with self.transaction() as tx:
             segs = self.list_segments(generation_id)
@@ -209,7 +243,7 @@ class SqliteMetadataStore:
                     raise KeyError(after_id)
                 nxt = segs[pos + 1]["idx"] if pos + 1 < len(segs) else segs[pos]["idx"] + 2
                 idx = (segs[pos]["idx"] + nxt) / 2
-            seg = self._insert_segment(tx, generation_id, idx, text, now_iso())
+            seg = self._insert_segment(tx, generation_id, idx, text, now_iso(), brk=brk, pause_after_ms=pause_after_ms)
             self.refresh_generation(generation_id)
         return seg
 
