@@ -54,7 +54,10 @@ def test_seed_creates_every_mockup_state(settings, store, blobs, client, capsys)
 
 
 def test_seed_is_repeatable_and_leaves_other_data_alone(settings, store):
+    from voiceloom.config import mark_dev_data
+
     seed = _load_seed()
+    mark_dev_data(settings.data)  # a dev/QA folder (the devserver marks its own) with someone's narration in it
     mine, _ = store.insert_generation(title="My own narration", text="Mine.", voice_id="fake_a", segments=["Mine."])
     seed.main(["--data", str(settings.data), "--no-jobs"])
     seed.main(["--data", str(settings.data), "--no-jobs"])
@@ -104,3 +107,43 @@ def test_seed_default_is_the_devserver_data_dir(monkeypatch):
     assert not is_user_library(seed.resolve_data(None))
     assert seed.resolve_data(None, {"VOICELOOM_DATA": "/tmp/x"}) == Path("/tmp/x")
     assert seed.resolve_data(Path("d"), {"VOICELOOM_DATA": "/tmp/x"}) == Path("d")
+
+
+def test_seed_refuses_an_unmarked_folder_with_data_unless_forced(settings, store, capsys):
+    import pytest
+
+    seed = _load_seed()
+    store.insert_generation(title="Real work", text="Mine.", voice_id="fake_a", segments=["Mine."])
+    with pytest.raises(SystemExit) as exc:
+        seed.main(["--data", str(settings.data), "--no-jobs"])
+    assert exc.value.code == 2 and "not marked as dev data" in capsys.readouterr().err
+    assert "Skerryvore – episode 1" not in _status_by_title(store)
+
+    seed.main(["--data", str(settings.data), "--no-jobs", "--force"])
+    assert _status_by_title(store)["Skerryvore – episode 1"] == "done"
+    assert (settings.data / ".voiceloom-dev").exists()  # marked now: later runs need no --force
+    seed.main(["--data", str(settings.data), "--no-jobs"])
+
+
+def test_user_library_reached_through_a_symlink_is_still_refused(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    from voiceloom.config import is_user_library, user_library
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    library = user_library()
+    library.mkdir(parents=True)
+    link = tmp_path / "innocent-looking"
+    link.symlink_to(library)
+    alias = tmp_path / "alias"
+    alias.mkdir()
+    (alias / "lib").symlink_to(library)
+    assert is_user_library(link) and is_user_library(alias / "lib")
+    assert not is_user_library(tmp_path / "elsewhere")
+    other_case = Path(str(library).swapcase())
+    if other_case.exists():  # a case-insensitive volume (the macOS default): same folder, different spelling
+        assert is_user_library(other_case)
+    seed = _load_seed()
+    with pytest.raises(SystemExit) as exc:
+        seed.main(["--data", str(link), "--no-jobs"])
+    assert exc.value.code == 2 and "real Voiceloom library" in capsys.readouterr().err

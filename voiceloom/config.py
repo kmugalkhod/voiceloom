@@ -30,8 +30,25 @@ def dev_data_dir() -> Path:
     return REPO_ROOT / "data"
 
 
+DEV_MARKER = ".voiceloom-dev"  # a data folder holding this file is dev/QA data (devserver, scripts/seed.py)
+
+
 def is_user_library(path: Path) -> bool:
-    return path.expanduser().resolve() == user_library().expanduser().resolve()
+    """True when `path` is the user's real library: same resolved path, or the same folder on disk reached
+    another way (a symlink, a different case on a case-insensitive volume, a bind mount)."""
+    mine, library = path.expanduser(), user_library().expanduser()
+    if mine.resolve() == library.resolve():
+        return True
+    try:
+        return os.path.samefile(mine, library)
+    except OSError:  # either one does not exist yet
+        return False
+
+
+def mark_dev_data(path: Path) -> None:
+    """Mark a data folder as dev/QA data, so scripts/seed.py may write into it."""
+    path.mkdir(parents=True, exist_ok=True)
+    (path / DEV_MARKER).touch()
 
 
 class Settings(BaseSettings):

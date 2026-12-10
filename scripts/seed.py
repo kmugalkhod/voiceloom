@@ -7,7 +7,8 @@ Usage:  .venv/bin/python scripts/seed.py [URL] [--data DIR] [--no-jobs]
 Writes straight into the store, blob folder and queue of a data folder: --data, else VOICELOOM_DATA, else the
 repo's ./data (voiceloom.config.dev_data_dir(), the folder the devserver serves). It refuses to write into the
 user's real library (~/Library/Application Support/Voiceloom) unless --i-really-mean-the-user-library is
-given. Audio is synthetic WAV
+given. It also refuses a folder whose database already holds voices or narrations unless the folder carries the
+`.voiceloom-dev` marker (the devserver and this script write it) or --force is given. Audio is synthetic WAV
 audio, because the generations and voices REST APIs are not on every branch yet (plan.md Deviations). URL
 (for example http://127.0.0.1:7860) is only used for an optional health check. Run it again any time: it
 replaces its own rows and leaves everything else alone.
@@ -23,6 +24,7 @@ worker with the fake engine and VOICELOOM_FAKE_DELAY_S (for example 2) keeps the
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -35,7 +37,14 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from voiceloom.audio.io import wav_bytes  # noqa: E402
-from voiceloom.config import Settings, data_dir, dev_data_dir, is_user_library  # noqa: E402
+from voiceloom.config import (  # noqa: E402
+    DEV_MARKER,
+    Settings,
+    data_dir,
+    dev_data_dir,
+    is_user_library,
+    mark_dev_data,
+)
 from voiceloom.queue import PRIORITY_VOICE  # noqa: E402
 
 SR = 24000
@@ -245,6 +254,24 @@ def resolve_data(cli: Path | None, environ: dict[str, str] | None = None) -> Pat
     return dev_data_dir()
 
 
+def foreign_data(data: Path) -> bool:
+    """True when `data` has a database with voices or narrations in it and no dev marker: somebody's real data."""
+    db = data / "voiceloom.db"
+    if (data / DEV_MARKER).exists() or not db.is_file():
+        return False
+    import sqlite3
+
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        rows = 0
+        for table in ("generations", "voices"):
+            with contextlib.suppress(sqlite3.OperationalError):  # no such table yet
+                rows += conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        return rows > 0
+    finally:
+        conn.close()
+
+
 def main(argv: list[str] | None = None, *, http: Any = None) -> dict[str, Any]:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("url", nargs="?", help="running Voiceloom, e.g. http://127.0.0.1:7860 (health check only)")
@@ -256,6 +283,11 @@ def main(argv: list[str] | None = None, *, http: Any = None) -> dict[str, Any]:
         dest="user_library",
         help="allow seeding ~/Library/Application Support/Voiceloom (your real narrations and voices)",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help=f"seed a folder that already has voices or narrations but no {DEV_MARKER} marker",
+    )
     args = parser.parse_args(argv)
     data = resolve_data(args.data)
     if is_user_library(data) and not args.user_library:
@@ -266,12 +298,21 @@ def main(argv: list[str] | None = None, *, http: Any = None) -> dict[str, Any]:
             "--i-really-mean-the-user-library if that is what you want.\n",
         )
 
+    if foreign_data(data) and not (args.force or args.user_library):
+        parser.exit(
+            2,
+            f"seed.py: {data} already has voices or narrations and is not marked as dev data ({DEV_MARKER}).\n"
+            "Pass --force if it really is a scratch folder.\n",
+        )
+
     from voiceloom.queue.sqlite import SqliteJobQueue
     from voiceloom.store.blobs import LocalBlobStore
     from voiceloom.store.sqlite import SqliteMetadataStore
 
     settings = Settings(data=data)
     data_dir(settings)
+    if not is_user_library(data):
+        mark_dev_data(data)
     store = SqliteMetadataStore(settings.db_path)
     try:
         store.init_schema()

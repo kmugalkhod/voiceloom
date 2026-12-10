@@ -23,7 +23,7 @@ from pathlib import Path
 
 from voiceloom.api.__main__ import bind_warning, uvicorn_options
 from voiceloom.api.__main__ import build_app as build_api_app
-from voiceloom.config import Settings, dev_data_dir
+from voiceloom.config import Settings, dev_data_dir, is_user_library, mark_dev_data
 
 log = logging.getLogger("voiceloom.devserver")
 
@@ -90,6 +90,8 @@ def main() -> None:
     env = dev_env()
     os.environ.update({k: v for k, v in env.items() if k.startswith("VOICELOOM_")})
     settings = Settings()
+    if not is_user_library(settings.data):
+        mark_dev_data(settings.data)  # dev/QA data: scripts/seed.py may write here
     warning = bind_warning(settings)
     if warning:
         log.warning(warning)
