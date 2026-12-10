@@ -31,7 +31,9 @@ export function HistoryPage() {
   const [items, setItems] = useState<Generation[]>([])
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
+  /** The search the listed items belong to; null until the first page arrives. */
+  const [loadedQ, setLoadedQ] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [toDelete, setToDelete] = useState<Generation | null>(null)
@@ -50,19 +52,19 @@ export function HistoryPage() {
   // First page for the current search.
   useEffect(() => {
     const ctrl = new AbortController()
-    setLoading(true)
+    setFailed(false)
     setError(null)
     listGenerations({ page: 1, q: q || undefined }, ctrl.signal)
       .then((res) => {
         setItems(res.items)
         setPage(res.page)
         setTotal(res.total)
-        setLoading(false)
+        setLoadedQ(q)
       })
       .catch((err: unknown) => {
         if (ctrl.signal.aborted) return
         setError(errorText(err))
-        setLoading(false)
+        setFailed(true)
       })
     return () => ctrl.abort()
   }, [q])
@@ -119,8 +121,10 @@ export function HistoryPage() {
     searchRef.current?.focus()
   }
 
-  const libraryEmpty = !loading && !error && total === 0 && q === '' && query === ''
-  const noResults = !loading && !error && items.length === 0 && q !== ''
+  // States follow the search the data was loaded for, so clearing a search never flashes "No narrations yet".
+  const loading = loadedQ !== q && !failed
+  const libraryEmpty = !loading && loadedQ === '' && total === 0 && query === ''
+  const noResults = !loading && loadedQ !== null && loadedQ !== '' && items.length === 0
 
   return (
     <>
