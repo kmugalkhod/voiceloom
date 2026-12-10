@@ -85,7 +85,9 @@ def test_events_seq_monotonic_per_generation(store):
     assert evs[-1]["type"] == "generation" and evs[-1]["payload"]["status"] == "done"
     assert evs[-1]["payload"] == {"status": "done", "done_count": 3, "failed_count": 0, "total": 3}
     seg_ev = next(e for e in evs if e["type"] == "segment")
-    assert set(seg_ev["payload"]) == {"segment_id", "idx", "status", "take", "duration_s", "error", "text"}
+    # brk and pause_after_ms (FR-16) travel with every segment event, so a live-inserted row has its pause
+    keys = {"segment_id", "idx", "status", "take", "duration_s", "error", "text", "brk", "pause_after_ms"}
+    assert set(seg_ev["payload"]) == keys
     assert seg_ev["payload"]["text"] == "S0."  # created segments carry their text
     later = [e for e in evs if e["type"] == "segment" and e["payload"]["status"] == "done"]
     assert "text" not in later[0]["payload"]  # status-only changes stay small

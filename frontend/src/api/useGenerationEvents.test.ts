@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Generation, GenerationEventPayload, SegmentEventPayload } from './types'
+import type { Generation, GenerationEventPayload, Segment, SegmentEventPayload } from './types'
 import {
   generationEventsReducer,
   initialEventsState,
@@ -269,5 +269,39 @@ describe('generationEventsReducer', () => {
     expect(s.segments[1].text).toBe('Inserted.')
     s = generationEventsReducer(s, { kind: 'event', event: { type: 'segment', seq: 5, data: seg(2, 'deleted') } })
     expect(s.segments.map((x) => x.id)).toEqual(['S1', 'S9', 'S3'])
+  })
+
+  it('keeps brk and pause_after_ms from the REST load through the snapshot replay (FR-20)', () => {
+    const paced = initialGeneration()
+    const pauses: [NonNullable<Segment['brk']>, number][] = [
+      ['paragraph', 900],
+      ['ellipsis', 800],
+      ['end', 0],
+    ]
+    paced.segments = paced.segments?.map((x, i) => ({ ...x, brk: pauses[i][0], pause_after_ms: pauses[i][1] }))
+    // an older server sends segment events without brk / pause_after_ms
+    const s = withSnapshot(initialEventsState(GEN, paced), 4, [seg(1, 'done'), seg(2, 'done'), seg(3, 'queued')])
+    expect(s.segments.map((x) => [x.brk, x.pause_after_ms])).toEqual([
+      ['paragraph', 900],
+      ['ellipsis', 800],
+      ['end', 0],
+    ])
+  })
+
+  it('takes brk and pause_after_ms from the event for a live-inserted row, null for legacy rows', () => {
+    let s = withSnapshot(initialEventsState(GEN, initialGeneration()), 3, [seg(1, 'done'), seg(2, 'done')])
+    expect(s.segments.map((x) => [x.brk, x.pause_after_ms])).toEqual([
+      [null, null],
+      [null, null],
+    ])
+    s = generationEventsReducer(s, {
+      kind: 'event',
+      event: {
+        type: 'segment',
+        seq: 4,
+        data: { ...seg(9, 'queued', { text: 'Is it new?', brk: 'question', pause_after_ms: 450 }), idx: 1.5 },
+      },
+    })
+    expect(s.segments[1]).toMatchObject({ id: 'S9', brk: 'question', pause_after_ms: 450 })
   })
 })

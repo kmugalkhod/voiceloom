@@ -175,3 +175,23 @@ def test_cancelled_stream_stays_open_until_no_segment_is_generating(store):
     last_seg = [e for e in got[3:] if e["event"] == "segment"]
     assert last_seg, "the stream closed before the running segment settled"
     assert (last_seg[-1]["data"]["segment_id"], last_seg[-1]["data"]["status"]) == (segs[0]["id"], "queued")
+
+
+def test_segment_events_carry_brk_and_pause(client, store):
+    """FR-16/FR-20: the snapshot and live segment events carry the row's boundary and pause (null for legacy)."""
+    gen, segs = store.insert_generation(
+        text="x", voice_id="fake_a", segments=[("Why?", "paragraph", 900), ("Done.", "end", 0)]
+    )
+    legacy, _ = _gen(store, 1)
+    for s in segs:
+        _done(store, s["id"])
+    _done(store, store.list_segments(legacy["id"])[0]["id"])
+    with client.stream("GET", f"/api/generations/{gen['id']}/events") as r:
+        evs = _parse(r.read().decode())
+    segment_events = [e["data"] for e in evs if e["event"] == "segment"]
+    assert [(d["brk"], d["pause_after_ms"]) for d in segment_events] == [("paragraph", 900), ("end", 0)]
+    with client.stream("GET", f"/api/generations/{legacy['id']}/events") as r:
+        evs = _parse(r.read().decode())
+    assert [(e["data"]["brk"], e["data"]["pause_after_ms"]) for e in evs if e["event"] == "segment"] == [(None, None)]
+    live = [e["payload"] for e in store.events_after(gen["id"]) if e["type"] == "segment"]
+    assert live and all("brk" in p and "pause_after_ms" in p for p in live)

@@ -1,7 +1,7 @@
 // Studio (DESIGN.md "Studio", mockup "Studio – …" frames).
 // - /studio: the new-narration layout. The doc column (ScriptEditor) beside the side column (VoicePicker,
-//   Settings with speed and pause, Generate and its reason line). Generate posts /api/generations and
-//   routes to /studio/:id.
+//   Settings with speed and the sentence pause, Generate and its reason line). Generate posts /api/generations
+//   and routes to /studio/:id. `pause_ms` is sent only once the slider was moved (FR-15, FR-20).
 // - /studio/:id: the narration. Header (title, status chip, voice, settings, "n / N sentences" + cells,
 //   New script, Cancel, Export), the cancelled / export-refused notices, the SegmentList fed live by
 //   useGenerationEvents, and the NarrationPlayer once every sentence is done. Loading shows skeleton rows,
@@ -25,7 +25,10 @@ import { StatusChip } from '../components/StatusChip'
 import { VoicePicker } from '../components/VoicePicker'
 
 export const DEFAULT_SPEED = 1
-export const DEFAULT_PAUSE_MS = 300
+/** The "Sentence pause" a new narration starts with (FR-15's sentence pause). */
+export const DEFAULT_PAUSE_MS = 350
+/** The uniform pause of narrations made before script pacing that stored no pause_ms. */
+export const LEGACY_PAUSE_MS = 300
 
 const NUM = new Intl.NumberFormat('en-US')
 
@@ -71,6 +74,7 @@ function NewNarration() {
   const [voiceId, setVoiceId] = useState<string | null>(null)
   const [speed, setSpeed] = useState(DEFAULT_SPEED)
   const [pauseMs, setPauseMs] = useState(DEFAULT_PAUSE_MS)
+  const [pauseMoved, setPauseMoved] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -88,7 +92,8 @@ function NewNarration() {
         title: title.trim() || undefined,
         text,
         voice_id: voice.id,
-        settings: { speed, pause_ms: pauseMs },
+        // Untouched, the server's pause settings apply (sentence 350, question 450, …).
+        settings: pauseMoved ? { speed, pause_ms: pauseMs } : { speed },
       })
       navigate(`/studio/${gen.id}`, { state: { generation: gen } })
     } catch (err) {
@@ -108,7 +113,7 @@ function NewNarration() {
             <Icon name="sliders" />
             <span>Settings</span>
             <span className="summary-val">
-              Speed {formatSpeed(speed)} · Pause {formatPause(pauseMs)}
+              Speed {formatSpeed(speed)} · Sentence pause {formatPause(pauseMs)}
             </span>
             <Icon name="chev" className="ic chev" />
           </summary>
@@ -134,7 +139,7 @@ function NewNarration() {
             </label>
             <label className="range">
               <span className="range-top">
-                <span>Pause between sentences</span>
+                <span>Sentence pause</span>
                 <output>{formatPause(pauseMs)}</output>
               </span>
               <input
@@ -144,7 +149,10 @@ function NewNarration() {
                 step="50"
                 value={pauseMs}
                 aria-valuetext={`${pauseMs} milliseconds`}
-                onChange={(e) => setPauseMs(Number(e.target.value))}
+                onChange={(e) => {
+                  setPauseMs(Number(e.target.value))
+                  setPauseMoved(true)
+                }}
               />
               <span className="range-ends">
                 <span>0 ms</span>
@@ -293,7 +301,9 @@ function Narration({ generation }: { generation: Generation }) {
   const status: GenerationStatus = cancelledLocally && !isTerminal(streamed) ? 'cancelled' : streamed
   const total = segments.length
   const done = segments.filter((s) => s.status === 'done').length
-  const pauseMs = generation.settings?.pause_ms ?? 300
+  const scriptPaced = generation.settings?.pacing === 'script' || segments.some((s) => s.brk != null)
+  const pauseMs = generation.settings?.pause_ms ?? (scriptPaced ? DEFAULT_PAUSE_MS : LEGACY_PAUSE_MS)
+  const unitPlural = scriptPaced ? 'parts' : 'sentences'
   const speed = generation.settings?.speed ?? 1
   const voice = voices?.find((v) => v.id === generation.voice_id)
   const voiceName = voice?.name ?? generation.voice_name ?? null
@@ -330,18 +340,20 @@ function Narration({ generation }: { generation: Generation }) {
             <StatusChip status={status} />
             {voiceName && <span>{[voiceName, voiceEngine].filter(Boolean).join(' · ')}</span>}
             <span>Speed {formatSpeed(speed)}</span>
-            <span>Pause {formatPause(pauseMs)}</span>
+            <span>
+              {scriptPaced ? 'Sentence pause' : 'Pause'} {formatPause(pauseMs)}
+            </span>
           </p>
         </div>
         <div className="gen-tools">
           <div className="gen-progress">
             <p className="gen-count" aria-live="polite">
-              <strong>{done}</strong> / {total} sentences
+              <strong>{done}</strong> / {total} {unitPlural}
             </p>
             <div
               className="pbar"
               role="progressbar"
-              aria-label="Sentences done"
+              aria-label={scriptPaced ? 'Parts done' : 'Sentences done'}
               aria-valuemin={0}
               aria-valuemax={total}
               aria-valuenow={done}
@@ -394,6 +406,7 @@ function Narration({ generation }: { generation: Generation }) {
         segments={segments}
         generationStatus={status}
         pauseMs={pauseMs}
+        scriptPaced={scriptPaced}
         playingId={playingId}
         onPlay={(s) => playerRef.current?.playFrom(s.id)}
         onPause={() => playerRef.current?.pause()}
@@ -407,6 +420,7 @@ function Narration({ generation }: { generation: Generation }) {
           ref={playerRef}
           segments={segments}
           pauseMs={pauseMs}
+          scriptPaced={scriptPaced}
           onActiveChange={(segId, playing) => setPlayingId(playing ? segId : null)}
         />
       )}

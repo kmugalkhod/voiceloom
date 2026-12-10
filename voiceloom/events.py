@@ -35,6 +35,9 @@ def segment_payload(seg: Row) -> dict[str, Any]:
         "take": seg["take"],
         "duration_s": seg["duration_s"],
         "error": seg["error"],
+        # script pacing (FR-16): fixed at create; null for legacy rows. Sent so a live-inserted row has them too.
+        "brk": seg.get("brk"),
+        "pause_after_ms": seg.get("pause_after_ms"),
     }
 
 

@@ -19,7 +19,33 @@ export interface Voice {
   licence?: string | null
   created_at?: string | null
   deleted_at?: string | null
+  /** The words of the reference clip (cloned voices). */
+  ref_text?: string | null
+  /** Prepared before sentence-based references: "Prepare again" improves it (FR-8). */
+  reference_outdated?: boolean
 }
+
+export interface ReferenceSentence {
+  index: number
+  start_s: number
+  end_s: number
+  text: string
+}
+
+/** `GET /api/voices/{id}/reference` (FR-7). */
+export interface Reference {
+  ref_text: string
+  start_s: number
+  end_s: number
+  method: 'sentences' | 'segments'
+  start_sentence: number | null
+  end_sentence: number | null
+  /** null when the sample has no sentence list yet (an older voice). */
+  sentences: ReferenceSentence[] | null
+}
+
+/** The boundary after a segment (FR-14). */
+export type BoundaryKind = 'sentence' | 'question' | 'ellipsis' | 'clause' | 'line' | 'paragraph' | 'end'
 
 export type SegmentStatus = 'queued' | 'generating' | 'done' | 'failed'
 
@@ -33,6 +59,10 @@ export interface Segment {
   duration_s: number | null
   take: number
   updated_at?: string
+  /** Script-paced segments only; null for narrations made before script pacing. */
+  brk?: BoundaryKind | null
+  /** Silence after this segment, fixed at create; null for legacy segments (they use settings.pause_ms). */
+  pause_after_ms?: number | null
 }
 
 export type GenerationStatus = 'queued' | 'generating' | 'done' | 'partial' | 'failed' | 'cancelled'
@@ -47,8 +77,10 @@ export const TERMINAL_GENERATION_STATUSES: readonly GenerationStatus[] = [
 export interface GenerationSettings {
   /** 0.7 to 1.3, where the engine supports it. */
   speed?: number
-  /** Pause between sentences, 0 to 2000 ms (default 300). */
+  /** Sentence pause, 0 to 2000 ms (FR-15). Legacy narrations use it between every pair of sentences (default 300). */
   pause_ms?: number
+  /** Set by the server on narrations created with script-aware pacing. */
+  pacing?: 'script'
 }
 
 export interface Generation {
@@ -133,6 +165,9 @@ export interface SegmentEventPayload {
   duration_s: number | null
   error: string | null
   text?: string
+  /** Script pacing (FR-16); null for legacy rows. Older servers omit them. */
+  brk?: BoundaryKind | null
+  pause_after_ms?: number | null
 }
 
 /** `generation` event payload. */

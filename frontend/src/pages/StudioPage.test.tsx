@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -216,9 +216,34 @@ describe('StudioPage: new narration', () => {
       title: 'Skerryvore – episode 1',
       text: 'One. Two. Three.',
       voice_id: 'kokoro:af_heart',
-      settings: { speed: 1, pause_ms: 300 },
+      // the slider was not moved: no pause_ms, so the server's script pauses apply (FR-15)
+      settings: { speed: 1 },
     })
     expect(await screen.findByRole('heading', { name: 'Skerryvore – episode 1' })).toBeInTheDocument()
+  })
+
+  it('shows "Sentence pause 350 ms" and sends pause_ms only after the slider moves', async () => {
+    stubApi()
+    const { unmount } = renderStudio('/studio')
+    expect(screen.getByText(/Sentence pause 350 ms/)).toBeInTheDocument()
+    const slider = screen
+      .getAllByRole('slider', { hidden: true })
+      .find((el) => el.getAttribute('aria-valuetext')?.endsWith('milliseconds')) as HTMLInputElement
+    expect(slider.closest('label')).toHaveTextContent(/^Sentence pause350 ms/)
+    expect(slider).toHaveValue('350')
+    fireEvent.change(slider, { target: { value: '500' } })
+    expect(screen.getByText(/Sentence pause 500 ms/)).toBeInTheDocument()
+    await userEvent.type(screen.getByRole('textbox', { name: 'Script' }), 'One. Two.')
+    await pickVoice('Heart')
+    await waitFor(() => expect(generateButton()).toBeEnabled())
+    await userEvent.click(generateButton())
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/generations')).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/generations')
+    expect((post?.body as { settings: unknown }).settings).toEqual({ speed: 1, pause_ms: 500 })
+    // let the narration view mount (and open its stream), then close it while the fakes are still in place
+    expect(await screen.findByRole('heading', { name: 'Skerryvore – episode 1' })).toBeInTheDocument()
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0))
+    unmount()
   })
 })
 
@@ -364,5 +389,89 @@ describe('formatting', () => {
     expect(formatSpeed(1.05)).toBe('1.05×')
     expect(formatSpeed(0.7)).toBe('0.7×')
     expect(formatPause(2000)).toBe('2,000 ms')
+  })
+})
+
+describe('StudioPage: a script-paced narration', () => {
+  const pieces: [string, 'line' | 'paragraph' | 'ellipsis' | 'end', number][] = [
+    ['The Ganga. It flows east.', 'line', 350],
+    ['Why?', 'paragraph', 900],
+    ['It waits...', 'ellipsis', 800],
+    ['and then it floods. Done.', 'end', 0],
+  ]
+  const paced = () =>
+    generation({
+      settings: { speed: 1, pacing: 'script' },
+      segments: pieces.map(([text, brk, pause], i) => ({
+        id: `S${i + 1}`,
+        generation_id: GEN,
+        idx: i + 1,
+        text,
+        status: 'queued' as const,
+        error: null,
+        duration_s: null,
+        take: 1,
+        brk,
+        pause_after_ms: pause,
+      })),
+    })
+
+  it('shows parts, the sentence pause and the pause markers', async () => {
+    stubApi({ detail: () => json(paced()) })
+    const { container, unmount } = renderStudio(`/studio/${GEN}`)
+    expect(await screen.findByRole('list', { name: 'Parts' })).toBeInTheDocument()
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0))
+    expect(screen.getByText('Sentence pause 350 ms')).toBeInTheDocument()
+    expect(screen.getByText(/\/ 4 parts/)).toBeInTheDocument()
+    expect(Array.from(container.querySelectorAll('.seg-pause')).map((m) => m.textContent)).toEqual([
+      '0.35 s',
+      '¶0.9 s',
+      '…0.8 s',
+    ])
+    unmount()
+  })
+
+  it('keeps the markers and per-row timecodes after the event stream replays its snapshot', async () => {
+    const done = paced()
+    done.status = 'done'
+    const durations = [2.0, 0.6, 0.9, 1.5]
+    done.segments = done.segments?.map((x, i) => ({ ...x, status: 'done' as const, duration_s: durations[i] }))
+    stubApi({ detail: () => json(done) })
+    const { container, unmount } = renderStudio(`/studio/${GEN}`)
+    expect(await screen.findByRole('list', { name: 'Parts' })).toBeInTheDocument()
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0))
+    const es = FakeEventSource.latest()
+    act(() => {
+      es.open()
+      es.emit('generation', { status: 'done', done_count: 4, failed_count: 0, total: 4 }, 7)
+      // the snapshot's segment events carry no brk / pause_after_ms (older server)
+      durations.forEach((d, i) =>
+        es.emit('segment', { segment_id: `S${i + 1}`, idx: i + 1, status: 'done', take: 1, duration_s: d, error: null }, 7),
+      )
+    })
+    expect(Array.from(container.querySelectorAll('.seg-pause')).map((m) => m.textContent)).toEqual([
+      '0.35 s',
+      '¶0.9 s',
+      '…0.8 s',
+    ])
+    // row 3 starts after 2.0 + 0.35 + 0.6 + 0.9 = 3.85 s; the player total is 5.0 s audio + 2.05 s pauses
+    const row3 = document.querySelector('[data-segment-id="S3"]') as HTMLElement
+    expect(within(row3).getByText('0:03.850')).toBeInTheDocument()
+    expect(screen.getByRole('slider', { name: 'Narration position' })).toHaveAttribute(
+      'aria-valuetext',
+      'Part 1 of 4, 0:00 of 0:07',
+    )
+    expect(document.querySelector('.tl-time')).toHaveTextContent('0:00.000 / 0:07.050')
+    unmount()
+  })
+
+  it('a legacy narration keeps "Pause 300 ms", sentences and no markers', async () => {
+    stubApi()
+    const { container, unmount } = renderStudio(`/studio/${GEN}`)
+    expect(await screen.findByRole('list', { name: 'Sentences' })).toBeInTheDocument()
+    expect(screen.getByText('Pause 300 ms')).toBeInTheDocument()
+    expect(container.querySelectorAll('.seg-pause')).toHaveLength(0)
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0))
+    unmount()
   })
 })
