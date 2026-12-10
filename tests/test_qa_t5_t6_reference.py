@@ -82,14 +82,14 @@ def test_failed_voice_can_be_prepared_again(client, settings, store, blobs, queu
     assert v["status"] == "ready" and v["name"] == "Fixture" and v["error"] is None
 
 
-def test_out_of_range_repick_on_legacy_voice_breaks_a_ready_voice(client, settings, store, blobs, queue):
-    """Documents current behaviour (follow-up filed): with no transcript.json the API cannot check the index,
-    answers 202, and the job then marks the previously ready voice `failed`. Prepare again recovers it."""
+def test_out_of_range_repick_on_legacy_voice_keeps_a_ready_voice(client, settings, store, blobs, queue):
+    """Fixed by T-17: with no transcript.json the API cannot check the index and answers 202; the job finds it out
+    of range and leaves the previously ready voice `ready` with its old reference. Prepare again still works."""
     vid = _fixture_voice(store, blobs, method=None, n=None)["id"]
     r = client.post(f"/api/voices/{vid}/reference", json={"start_sentence": 999})
     assert r.status_code == 202
     run_worker(settings, store, blobs, queue)
-    assert store.get_voice(vid)["status"] == "failed"
+    assert store.get_voice(vid)["status"] == "ready"
     assert client.post(f"/api/voices/{vid}/prepare").status_code == 202
     run_worker(settings, store, blobs, queue)
     assert store.get_voice(vid)["status"] == "ready"
