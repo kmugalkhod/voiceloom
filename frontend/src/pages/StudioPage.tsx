@@ -99,6 +99,7 @@ function NewNarration() {
 
   return (
     <div className="studio-new">
+      <h1 className="sr">New narration</h1>
       <ScriptEditor title={title} text={text} onTitleChange={setTitle} onTextChange={setText} />
       <div className="studio-side">
         <VoicePicker voices={voices} value={voiceId} onChange={setVoiceId} />
