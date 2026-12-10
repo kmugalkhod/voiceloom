@@ -16,7 +16,8 @@ from voiceloom.errors import AppError
 from voiceloom.ids import is_valid_id
 from voiceloom.queue import PRIORITY_BULK, JobQueue
 from voiceloom.store import BlobStore, MetadataStore
-from voiceloom.text.split import split_text
+from voiceloom.text.pacing import pause_for
+from voiceloom.text.split import split_script
 
 TITLE_WORDS = 8
 TITLE_MAX = 120
@@ -107,13 +108,19 @@ def segment_out(row: dict[str, Any], position: int | None = None) -> dict[str, A
         "duration_s": row["duration_s"],
         "take": row["take"],
         "updated_at": row["updated_at"],
+        "brk": row.get("brk"),  # null for generations created before script pacing (FR-16)
+        "pause_after_ms": row.get("pause_after_ms"),
     }
     if position is not None:
         out["position"] = position
     return out
 
 
-def _settings(row: dict[str, Any]) -> dict[str, Any]:
+def is_script_paced(row: dict[str, Any]) -> bool:
+    return settings_of(row).get("pacing") == "script"
+
+
+def settings_of(row: dict[str, Any]) -> dict[str, Any]:
     try:
         value = json.loads(row.get("settings_json") or "{}")
     except ValueError:
@@ -134,7 +141,7 @@ def generation_out(
         "voice_name": name,
         "voice_deleted": deleted,
         "text": row["text"],
-        "settings": _settings(row),
+        "settings": settings_of(row),
         "status": row["status"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -184,7 +191,8 @@ def create(
     title: str | None = None,
     settings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Split the script, then insert the generation, its segments, one job per segment (in order) and the
+    """Split the script into pieces (FR-14) with their boundary and pause (FR-15, FR-16), then insert the
+    generation, its segments, one job per segment (in order) and the
     opening events in one transaction."""
     limit = b.settings.max_script_chars
     if len(text) > limit:
@@ -194,12 +202,13 @@ def create(
             422,
             {"max_chars": limit, "chars": len(text)},
         )
-    segments = split_text(text, b.settings.segment_max_chars)
-    if not segments:
+    pieces = split_script(text, b.settings.segment_max_chars)
+    if not pieces:
         raise AppError("empty_script", "Write something to narrate first.", 422, {"field": "text"})
     voice = resolve_voice(b, voice_id)
     clean_title = (title or "").strip()[:TITLE_MAX] or default_title(text)
-    opts = clean_settings(settings)
+    opts = {**clean_settings(settings), "pacing": "script"}
+    segments = [(p.text, p.brk, pause_for(p.brk, b.settings, opts.get("pause_ms"))) for p in pieces]
     with b.store.transaction():
         gen, segs = b.store.insert_generation(
             text=text, voice_id=voice.id, segments=segments, title=clean_title, settings=opts

@@ -8,7 +8,8 @@ import time
 
 import pytest
 
-FIVE = "One fish. Two fish. Red fish. Blue fish. This one has a little star."
+# one sentence per line: script pacing packs sentences that share a line into one segment (FR-14)
+FIVE = "One fish.\nTwo fish.\nRed fish.\nBlue fish.\nThis one has a little star."
 
 
 def jobs(store, **where) -> list[dict]:
@@ -63,7 +64,7 @@ def test_default_title_is_the_first_words(client):
 
 def test_settings_are_kept_and_validated(client):
     gen = create(client, settings={"speed": 1.1, "pause_ms": 500}).json()
-    assert gen["settings"] == {"speed": 1.1, "pause_ms": 500}
+    assert gen["settings"] == {"speed": 1.1, "pause_ms": 500, "pacing": "script"}
     assert create(client, settings={"speed": 2}).status_code == 422
     assert create(client, settings={"pause_ms": 5000}).status_code == 422
 
@@ -172,3 +173,50 @@ def test_list_fast_while_worker_busy(client, settings, store, blobs, queue):
         t.join()
     assert r.status_code == 200
     assert elapsed < 0.2, f"{elapsed * 1000:.0f} ms"
+
+
+# -- script pacing (FR-14 to FR-16) ----------------------------------------------------------------------
+
+AC9 = "The Ganga. It flows east.\nWhy?\n\nIt waits... and then it floods. Done."
+
+
+def test_create_script_paced_pieces_and_pauses(client):
+    r = create(client, text=AC9)
+    assert r.status_code == 201, r.text
+    gen = r.json()
+    assert gen["settings"]["pacing"] == "script"
+    segs = client.get(f"/api/generations/{gen['id']}").json()["segments"]
+    texts = ["The Ganga. It flows east.", "Why?", "It waits...", "and then it floods. Done."]
+    assert [s["text"] for s in segs] == texts
+    assert [s["brk"] for s in segs] == ["line", "paragraph", "ellipsis", "end"]
+    assert [s["pause_after_ms"] for s in segs] == [350, 900, 800, 0]
+
+
+def test_pause_ms_overrides_sentence_line_and_question(client):
+    gen = create(client, text="Line one.\nIs it? Yes.\nWhy not? Ok\n\nEnd.", settings={"pause_ms": 500}).json()
+    segs = gen["segments"]
+    assert [(s["brk"], s["pause_after_ms"]) for s in segs] == [
+        ("line", 500),
+        ("line", 500),
+        ("paragraph", 900),
+        ("end", 0),
+    ]
+    # more than 300 characters of short questions: the packed pieces end in "?" -> question = pause_ms + 100
+    questions = " ".join(f"Is this question number {k}?" for k in range(20))
+    q = create(client, text=questions, settings={"pause_ms": 500}).json()["segments"]
+    assert len(q) > 1
+    assert [(s["brk"], s["pause_after_ms"]) for s in q[:-1]] == [("question", 600)] * (len(q) - 1)
+    d = create(client, text=questions).json()["segments"]
+    assert d[0]["pause_after_ms"] == 450
+
+
+def test_pause_ms_out_of_range_rejected(client):
+    r = create(client, text="Hi.", settings={"pause_ms": 5000})
+    assert r.status_code == 422
+    assert "pause_ms" in r.text
+
+
+def test_legacy_segments_have_null_brk_and_pause(client, store):
+    gen, _ = store.insert_generation(text="Old one. Old two.", voice_id="fake_a", segments=["Old one.", "Old two."])
+    got = client.get(f"/api/generations/{gen['id']}").json()
+    assert [(s["brk"], s["pause_after_ms"]) for s in got["segments"]] == [(None, None), (None, None)]

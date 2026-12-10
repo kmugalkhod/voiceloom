@@ -8,7 +8,8 @@ import pytest
 
 from voiceloom.queue import PRIORITY_INTERACTIVE
 
-TWENTY = " ".join(f"Sentence number {i}." for i in range(1, 21))
+# one sentence per line: script pacing packs sentences that share a line into one segment (FR-14)
+TWENTY = "\n".join(f"Sentence number {i}." for i in range(1, 21))
 MISSING = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 
@@ -134,7 +135,7 @@ def test_regenerate_makes_a_new_take(client, settings, store, blobs, queue, done
 
 def test_retry_a_failed_segment(client, settings, store, blobs, queue):
     s = settings.model_copy(update={"fake_fail_on_text": "boom"})
-    gen = client.post("/api/generations", json={"text": "Fine. This goes boom.", "voice_id": "fake_a"}).json()
+    gen = client.post("/api/generations", json={"text": "Fine.\nThis goes boom.", "voice_id": "fake_a"}).json()
     from voiceloom.worker.runner import Worker
 
     Worker(s, store, blobs, queue, worker_id="w-test").drain()
@@ -199,7 +200,7 @@ def test_delete_reindexes_the_rest(client, store, blobs, done_gen):
 
 
 def test_delete_drops_its_queued_job(client, store):
-    gen = client.post("/api/generations", json={"text": "One. Two.", "voice_id": "fake_a"}).json()
+    gen = client.post("/api/generations", json={"text": "One.\nTwo.", "voice_id": "fake_a"}).json()
     sid = gen["segments"][0]["id"]
     client.delete(f"{base(gen)}/{sid}")
     assert [j["segment_id"] for j in queued(store)] == [gen["segments"][1]["id"]]
@@ -222,7 +223,7 @@ def test_non_ulid_segment_ids_422(client, done_gen):
 
 
 def test_editing_a_cancelled_generation_resumes_it(client, settings, store, blobs, queue):
-    gen = client.post("/api/generations", json={"text": "One. Two. Three.", "voice_id": "fake_a"}).json()
+    gen = client.post("/api/generations", json={"text": "One.\nTwo.\nThree.", "voice_id": "fake_a"}).json()
     client.post(f"/api/generations/{gen['id']}/cancel")
     client.post(f"{base(gen)}/{gen['segments'][0]['id']}/regenerate")
     assert sorted(j["segment_id"] for j in queued(store)) == sorted(s["id"] for s in gen["segments"])
@@ -270,3 +271,78 @@ def test_segment_audio_non_ulid_422(client):
 
 def test_voice_preview_route_still_served(client):
     assert client.get("/api/voices/fake_a/preview").status_code == 202
+
+
+# -- script pacing: edit / insert / delete rules (FR-18, AC-13) ------------------------------------------
+
+AC9 = "The Ganga. It flows east.\nWhy?\n\nIt waits... and then it floods. Done."
+
+
+@pytest.fixture
+def paced(client, settings, store, blobs, queue):
+    questions = " ".join(f"Is this question number {k}?" for k in range(20))
+    gen = client.post("/api/generations", json={"text": f"{questions}\n{AC9}", "voice_id": "fake_a"}).json()
+    drain(settings, store, blobs, queue)
+    return client.get(f"/api/generations/{gen['id']}").json()
+
+
+def _segs(client, gen):
+    return client.get(f"/api/generations/{gen['id']}").json()["segments"]
+
+
+def test_edit_recomputes_question_pause(client, paced):
+    seg = paced["segments"][0]
+    assert (seg["brk"], seg["pause_after_ms"]) == ("question", 450)
+    r = client.patch(f"{base(paced)}/{seg['id']}", json={"text": "Now this ends with a full stop."})
+    assert (r.json()["brk"], r.json()["pause_after_ms"]) == ("sentence", 350)
+    r = client.patch(f"{base(paced)}/{seg['id']}", json={"text": "And now it asks again?"})
+    assert (r.json()["brk"], r.json()["pause_after_ms"]) == ("question", 450)
+    # an edit with "..." in the middle is never re-split
+    r = client.patch(f"{base(paced)}/{seg['id']}", json={"text": "Wait... then go?"})
+    assert r.json()["text"] == "Wait... then go?" and len(_segs(client, paced)) == len(paced["segments"])
+
+
+def test_edit_keeps_paragraph_pause(client, paced):
+    by_brk = {s["brk"]: s for s in paced["segments"]}
+    for brk, pause in (("paragraph", 900), ("line", 350), ("ellipsis", 800), ("end", 0)):
+        seg = by_brk[brk]
+        r = client.patch(f"{base(paced)}/{seg['id']}", json={"text": "Rewritten as a question?"})
+        assert (r.json()["brk"], r.json()["pause_after_ms"]) == (brk, pause)
+
+
+def test_edit_uses_the_generation_pause_ms(client, settings, store, blobs, queue):
+    questions = " ".join(f"Is this question number {k}?" for k in range(20))
+    gen = client.post(
+        "/api/generations", json={"text": questions, "voice_id": "fake_a", "settings": {"pause_ms": 500}}
+    ).json()
+    seg = gen["segments"][0]
+    r = client.patch(f"{base(gen)}/{seg['id']}", json={"text": "A statement."})
+    assert (r.json()["brk"], r.json()["pause_after_ms"]) == ("sentence", 500)
+
+
+def test_insert_derives_its_boundary_and_keeps_the_previous_row(client, paced):
+    before = paced["segments"][-3]  # "Why?" (paragraph, 900)
+    r = client.post(base(paced), json={"text": "Is it new?", "after_id": before["id"]})
+    assert r.status_code == 201
+    assert (r.json()["brk"], r.json()["pause_after_ms"]) == ("question", 450)
+    r = client.post(base(paced), json={"text": "Plain.", "after_id": before["id"]})
+    assert (r.json()["brk"], r.json()["pause_after_ms"]) == ("sentence", 350)
+    after = {s["id"]: s for s in _segs(client, paced)}[before["id"]]
+    assert (after["brk"], after["pause_after_ms"]) == ("paragraph", 900)
+
+
+def test_delete_keeps_the_previous_pause(client, paced):
+    segs = paced["segments"]
+    prev, victim = segs[-4], segs[-3]
+    assert client.delete(f"{base(paced)}/{victim['id']}").status_code == 204
+    now = {s["id"]: s for s in _segs(client, paced)}[prev["id"]]
+    assert (now["brk"], now["pause_after_ms"]) == (prev["brk"], prev["pause_after_ms"])
+
+
+def test_legacy_generation_edit_and_insert_stay_null(client, store):
+    gen, _ = store.insert_generation(text="Old one. Old two.", voice_id="fake_a", segments=["Old one.", "Old two."])
+    seg = client.get(f"/api/generations/{gen['id']}").json()["segments"][0]
+    r = client.patch(f"/api/generations/{gen['id']}/segments/{seg['id']}", json={"text": "Now a question?"})
+    assert (r.json()["brk"], r.json()["pause_after_ms"]) == (None, None)
+    r = client.post(f"/api/generations/{gen['id']}/segments", json={"text": "Added?", "after_id": seg["id"]})
+    assert (r.json()["brk"], r.json()["pause_after_ms"]) == (None, None)
