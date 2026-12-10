@@ -393,6 +393,12 @@ streams once step 1 is in.
   renders at the end of the page content (the mockup draws it just outside `main.content`) and only once the
   narration is `done`. Edits, regenerates, inserts and deletes call `resume()` on the event stream instead of
   patching rows locally. Cancel shows the cancelled state as soon as `POST /cancel` succeeds.
+- 2026-12-10 — T-37 (dev-1, lead decision): a theme toggle in the sidebar footer, beside "Runs on this Mac" (the
+  mockup has no theme control). It is an icon button named "Light theme" with `aria-pressed` (a sun icon, and a moon
+  while light is on; the moon symbol is added to the sprite in index.html). It sets `data-theme` on `<html>` and
+  saves the choice in localStorage (`voiceloom-theme`); `main.tsx` applies the saved theme before the first render,
+  and dark stays the default. No "System" option yet. The mobile layout has no sidebar, so the toggle is desktop-only
+  for now. Also, /studio/:id treats a 422 (malformed id) like a 404 and shows the not-found state.
 - 2026-12-10 — History page (T-24, dev-2): the row download is `ExportMenu` with `variant="icon"` (the designed
   icon button, menu items without sub lines, disabled unless the narration is `done`). Play is enabled for `done`
   and `partial` rows. It fetches the generation and plays it in `NarrationPlayer` (autoPlay from sentence 1)
@@ -405,3 +411,10 @@ streams once step 1 is in.
   an encoder changes. Test: `test_export_format_version_is_part_of_the_hash`. The lead also asked to add T-36 to
   the `data-task` of the mockup frame "Studio – done, playing, export open", the frame that shows the MP3
   "192 kbps" label, so fidelity has a frame to check T-36 against. Only that attribute changed.
+- 2026-12-10 — T-37 follow-up (dev-1, lead): T-37 is added to the `data-task` of the mockup frame "Studio – done,
+  light theme", the frame that shows the light theme, so fidelity has a frame to check T-37 against. Only that
+  attribute changed. QA nit: `main.tsx` applied the theme after the CSS loaded, so a slow load could flash dark. An
+  inline script in `index.html`'s `<head>`, before the stylesheets, now reads localStorage `voiceloom-theme` and sets
+  `data-theme` on `<html>` (light if saved, dark otherwise). It mirrors `theme.ts`, and `main.tsx` still applies the
+  theme as a fallback. Tests in `theme.test.tsx` check that the script comes before any stylesheet and gives the
+  same result as `storedTheme()`.

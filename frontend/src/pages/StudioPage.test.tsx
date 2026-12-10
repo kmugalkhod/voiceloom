@@ -228,7 +228,8 @@ describe('StudioPage: a narration', () => {
     renderStudio(`/studio/${GEN}`)
     expect(screen.getByRole('status')).toHaveTextContent('Loading narration…')
     expect(await screen.findByRole('heading', { name: 'Skerryvore – episode 1' })).toBeInTheDocument()
-    expect(screen.getByText('Heart · Kokoro')).toBeInTheDocument()
+    // The voice line comes from /api/voices, which can arrive after the narration.
+    expect(await screen.findByText('Heart · Kokoro')).toBeInTheDocument()
 
     const es = FakeEventSource.latest()
     expect(es.url).toBe(`/api/generations/${GEN}/events`)
@@ -303,6 +304,15 @@ describe('StudioPage: a narration', () => {
     expect(await screen.findByRole('heading', { name: 'This narration doesn’t exist' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Back to Studio' }))
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/studio$/)
+  })
+})
+
+describe('StudioPage: a malformed narration id', () => {
+  it('shows the not-found state for a 422, not a retry that cannot succeed', async () => {
+    stubApi({ detail: () => json({ error: { code: 'validation_error', message: 'The request is not valid.' } }, 422) })
+    renderStudio(`/studio/${GEN}`)
+    expect(await screen.findByRole('heading', { name: 'This narration doesn’t exist' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
   })
 })
 

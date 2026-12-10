@@ -4,6 +4,7 @@
 import { NavLink, Link } from 'react-router-dom'
 import { useHealth, workerView, type WorkerKind } from '../api/useHealth'
 import { Icon, type IconName } from './Icon'
+import { useTheme } from '../theme'
 
 export const NAV_ITEMS: readonly { to: string; label: string; icon: IconName }[] = [
   { to: '/studio', label: 'Studio', icon: 'studio' },
@@ -82,10 +83,13 @@ export function Sidebar() {
       </nav>
       <div className="sidebar-foot">
         <WorkerStatus />
-        <p className="local-note">
-          <Icon name="lock" className="ic ic-s" />
-          Runs on this Mac
-        </p>
+        <div className="sidebar-meta">
+          <p className="local-note">
+            <Icon name="lock" className="ic ic-s" />
+            Runs on this Mac
+          </p>
+          <ThemeToggle />
+        </div>
       </div>
     </aside>
   )
@@ -111,5 +115,23 @@ export function TabBar() {
         </NavLink>
       ))}
     </nav>
+  )
+}
+
+/** Light theme on/off (DESIGN.md: dark by default). Sets data-theme on <html> and remembers the choice. */
+export function ThemeToggle() {
+  const [theme, setTheme] = useTheme()
+  const light = theme === 'light'
+  return (
+    <button
+      type="button"
+      className="ibtn ibtn-s theme-toggle"
+      aria-label="Light theme"
+      aria-pressed={light}
+      title={light ? 'Switch to the dark theme' : 'Switch to the light theme'}
+      onClick={() => setTheme(light ? 'dark' : 'light')}
+    >
+      <Icon name={light ? 'moon' : 'sun'} />
+    </button>
   )
 }
