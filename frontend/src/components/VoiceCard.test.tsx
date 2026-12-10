@@ -251,3 +251,136 @@ describe('VoiceCard (cloned)', () => {
     expect(Number(z?.[1])).toBeGreaterThan(8)
   })
 })
+
+describe('VoiceCard (reference, T-16)', () => {
+  const referenceBody = {
+    ref_text: 'It is who controls the water in a dry year.',
+    start_s: 70.3,
+    end_s: 86.1,
+    method: 'sentences',
+    start_sentence: 0,
+    end_sentence: 0,
+    sentences: [{ index: 0, start_s: 70.3, end_s: 86.0, text: 'It is who controls the water in a dry year.' }],
+  }
+
+  function stubVoiceApi(post: () => Response = () => new Response(JSON.stringify({ ...cloned, status: 'preparing' }), { status: 202 })) {
+    const fetchFn = vi.fn((url: string, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'POST') return Promise.resolve(post())
+      if (url.endsWith('/reference')) return Promise.resolve(new Response(JSON.stringify(referenceBody), { status: 200 }))
+      return Promise.resolve(wav())
+    })
+    vi.stubGlobal('fetch', fetchFn)
+    return fetchFn
+  }
+
+  it('a ready cloned voice hosts the Reference panel; stock, preparing and failed voices have none', () => {
+    const { container, rerender } = renderCard(cloned)
+    expect(screen.getByRole('button', { name: /^Reference/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(container.querySelector('.vcard')).toHaveClass('has-ref')
+    for (const voice of [stock, { ...cloned, status: 'preparing' as const }, { ...cloned, status: 'failed' as const, error: 'No speech.' }]) {
+      rerender(
+        <ul>
+          <VoiceCard voice={voice} />
+        </ul>,
+      )
+      expect(screen.queryByRole('button', { name: /^Reference/ })).not.toBeInTheDocument()
+      expect(container.querySelector('.refp')).toBeNull()
+      expect(container.querySelector('.vcard')).not.toHaveClass('has-ref')
+    }
+  })
+
+  it('a preparing voice shows the existing preparing state', () => {
+    renderCard({ ...cloned, status: 'preparing', reference_outdated: true })
+    expect(screen.getByText('Transcribing the sample on this Mac…')).toBeInTheDocument()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+  })
+
+  it('shows the outdated hint only when reference_outdated is set', () => {
+    const { rerender } = renderCard({ ...cloned, reference_outdated: false })
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    rerender(
+      <ul>
+        <VoiceCard voice={cloned} />
+      </ul>,
+    )
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    rerender(
+      <ul>
+        <VoiceCard voice={{ ...cloned, reference_outdated: true }} />
+      </ul>,
+    )
+    const note = screen.getByRole('note')
+    expect(note).toHaveTextContent(
+      'Prepared with an older version. Prepare again for better quality. It takes about half a minute; your sample isn’t uploaded again.',
+    )
+    expect(within(note).getByRole('button', { name: 'Prepare again' })).toHaveClass('btn-secondary')
+    rerender(
+      <ul>
+        <VoiceCard voice={stock} />
+      </ul>,
+    )
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+  })
+
+  it('the hint’s Prepare again posts /prepare and hands the preparing voice to the page', async () => {
+    const fetchFn = stubVoiceApi()
+    const onRenamed = vi.fn()
+    const user = userEvent.setup()
+    renderCard({ ...cloned, reference_outdated: true }, { onRenamed })
+    await user.click(within(screen.getByRole('note')).getByRole('button', { name: 'Prepare again' }))
+    await waitFor(() => expect(onRenamed).toHaveBeenCalledWith(expect.objectContaining({ id: cloned.id, status: 'preparing' })))
+    expect(fetchFn.mock.calls.some(([url, init]) => url === `/api/voices/${cloned.id}/prepare` && init?.method === 'POST')).toBe(true)
+  })
+
+  it('a re-pick the API refuses shows the card’s error line', async () => {
+    stubVoiceApi(
+      () =>
+        new Response(JSON.stringify({ error: { code: 'voice_busy', message: 'The voice is being prepared.' } }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    )
+    const user = userEvent.setup()
+    const { container } = renderCard(cloned)
+    await user.click(screen.getByRole('button', { name: /^Reference/ }))
+    await user.click(await screen.findByRole('button', { name: 'Prepare again' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Couldn’t prepare the voice again: The voice is being prepared.')
+    expect(alert).toHaveClass('vc-note', 'vc-err')
+    expect(container.querySelector('.vc-text')).toContainElement(alert)
+  })
+
+  it('the reference clip stops a playing preview (one clip at a time)', async () => {
+    stubVoiceApi()
+    const user = userEvent.setup()
+    renderCard(cloned)
+    await user.click(screen.getByRole('button', { name: `Preview ${cloned.name}` }))
+    await screen.findByRole('button', { name: `Stop preview of ${cloned.name}` })
+    const preview = FakeAudio.instances[0]
+    await user.click(screen.getByRole('button', { name: /^Reference/ }))
+    await user.click(await screen.findByRole('button', { name: 'Play the reference clip' }))
+    expect(preview.pause).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: `Preview ${cloned.name}` })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: `Preview ${cloned.name}` }))
+    await screen.findByRole('button', { name: `Stop preview of ${cloned.name}` })
+    expect(screen.getByRole('button', { name: 'Play the reference clip' })).toBeInTheDocument()
+    expect(FakeAudio.instances[1].pause).toHaveBeenCalled()
+  })
+
+  it('styles the panel with existing tokens only, and stacks it on mobile', () => {
+    const start = appCss.indexOf('/* ReferencePanel (T-16)')
+    expect(start).toBeGreaterThan(-1)
+    const block = appCss.slice(start, appCss.indexOf('@media (prefers-reduced-motion: reduce){.refp-toggle', start))
+    const used = new Set([...block.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]))
+    // design-notes "Tokens": the new classes use only these existing tokens
+    const allowed = new Set([
+      '--surface', '--surface-2', '--surface-3', '--bg', '--hover', '--border', '--border-strong', '--text', '--text-2',
+      '--text-3', '--text-4', '--accent', '--accent-soft', '--accent-line', '--accent-ink', '--fail', '--font-data',
+      '--fs-xs', '--fs-s', '--fs-m', '--r2', '--r3', '--r-pill', '--ring', '--t-fast',
+    ])
+    expect(used.size).toBeGreaterThan(10)
+    for (const token of used) expect(allowed, token).toContain(token)
+    expect(block).toContain('@media (max-width: 640px)')
+    expect(block).not.toContain('@container')
+  })
+})
