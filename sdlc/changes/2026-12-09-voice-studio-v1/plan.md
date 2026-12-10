@@ -371,3 +371,7 @@ streams once step 1 is in.
   `cancelled` chip. SegmentRow (T-19, not merged yet) must render its chip through this helper.
 - 2026-12-10 — T-32 (dev-1, lead): T-32 tagged on the 'History – populated' mockup frame so fidelity can check seeded
   data; seed command set in sdlc.yaml by the lead (F-12)
+- 2026-12-10 — T-36 (dev-2, lead decision): the MP3 export is encoded at 44.1 kHz (`-ar 44100 -b:a 192k`, MPEG-1
+  layer III) so it really is the 192 kbps the export menu says. At the engines' 24 kHz an MP3 is MPEG-2, which caps
+  at 160 kbps. The WAV, timings and SRT stay at 24 kHz. `tests/test_export.py` checks the bitrate, the sample rate
+  and that the MP3 duration matches the WAV within 50 ms, all with ffprobe.

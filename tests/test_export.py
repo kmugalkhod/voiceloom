@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import threading
 
 import numpy as np
@@ -186,6 +187,28 @@ def test_mp3_duration_within_50ms(store, blobs):
     decoded = io.decode(mp3)
     assert abs(len(decoded) / SR - 5.1) <= 0.05
     assert abs(probe.duration_s - 5.1) <= 0.05
+
+
+def _ffprobe_stream(path) -> dict:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=bit_rate,sample_rate",
+         "-show_entries", "format=duration", "-of", "json", str(path)],
+        capture_output=True, check=True, text=True,
+    )  # fmt: skip
+    data = json.loads(out.stdout)
+    return {**data["streams"][0], "duration": float(data["format"]["duration"])}
+
+
+def test_mp3_is_192k_at_44100_and_matches_wav_duration(store, blobs):
+    """T-36: the MP3 is 192 kbps as the export menu says (MPEG-1 at 44.1 kHz); the WAV stays at 24 kHz."""
+    gen, _ = done_generation(store, blobs)
+    keys = build_exports(store, blobs, gen["id"])
+    mp3 = _ffprobe_stream(blobs.local_path(keys["mp3"]))
+    wav = _ffprobe_stream(blobs.local_path(keys["wav"]))
+    assert int(mp3["bit_rate"]) == 192_000
+    assert int(mp3["sample_rate"]) == 44_100
+    assert int(wav["sample_rate"]) == SR
+    assert abs(mp3["duration"] - wav["duration"]) <= 0.05
 
 
 def test_srt_three_cues(store, blobs):
