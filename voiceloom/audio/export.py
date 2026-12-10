@@ -3,8 +3,9 @@
 The WAV and the timings come from one in-memory concatenation, measured in integer sample counts:
 segment i starts after the previous segments plus i pauses, and its start/end measure only its own audio,
 so the pause belongs to no segment. Each joint gets a 5 ms fade (inside the segment audio, so lengths do not
-change). The MP3 is encoded from that WAV with libmp3lame (CBR). Builds are serialised per generation and
-cached by `segments_hash`.
+change). The MP3 is encoded from that WAV with libmp3lame (CBR 192 kbps), resampled to 44.1 kHz: at the WAV's
+24 kHz an MP3 is MPEG-2, whose bitrate tops out at 160 kbps (T-36). The WAV stays at 24 kHz. Builds are
+serialised per generation and cached by `segments_hash`.
 """
 
 from __future__ import annotations
@@ -27,6 +28,11 @@ from voiceloom.audio import io
 from voiceloom.errors import AppError
 
 FORMATS = ("wav", "mp3", "json", "srt")
+# 192 kbps needs MPEG-1 (32/44.1/48 kHz); MPEG-2 at the engines' 24 kHz caps at 160 kbps.
+MP3_SAMPLE_RATE = 44_100
+# Part of segments_hash: bump it whenever the encoders change, so cached exports get rebuilt.
+# 2: MP3 at 44.1 kHz / 192 kbps (T-36); version 1 MP3s were 160 kbps at 24 kHz.
+EXPORT_FORMAT_VERSION = 2
 FADE_S = 0.005
 DEFAULT_PAUSE_MS = 300
 MEDIA_TYPES = {
@@ -57,12 +63,15 @@ def pause_ms_of(generation: dict[str, Any]) -> int:
         return DEFAULT_PAUSE_MS
 
 
-def segments_hash(segments: Sequence[dict[str, Any]], pause_ms: int, sample_rate: int) -> str:
-    """sha256 over (segment id, take, idx) in order, plus pause_ms and the sample rate."""
+def segments_hash(
+    segments: Sequence[dict[str, Any]], pause_ms: int, sample_rate: int, version: int | None = None
+) -> str:
+    """sha256 over (segment id, take, idx) in order, plus pause_ms, the sample rate and the export format version."""
     h = hashlib.sha256()
     for seg in sorted(segments, key=lambda s: (s["idx"], s["id"])):
         h.update(f"{seg['id']}|{seg['take']}|{float(seg['idx'])!r}\n".encode())
-    h.update(f"pause={int(pause_ms)}|sr={int(sample_rate)}".encode())
+    v = EXPORT_FORMAT_VERSION if version is None else version
+    h.update(f"pause={int(pause_ms)}|sr={int(sample_rate)}|v={int(v)}".encode())
     return h.hexdigest()
 
 
@@ -146,14 +155,20 @@ def srt(timings: Sequence[tuple[float, float]], texts: Sequence[str]) -> str:
 
 
 def encode_mp3(
-    wav_path: Path, *, ffmpeg: str = "ffmpeg", bitrate: str = "192k", timeout_s: float = 300.0
+    wav_path: Path,
+    *,
+    ffmpeg: str = "ffmpeg",
+    bitrate: str = "192k",
+    sample_rate: int = MP3_SAMPLE_RATE,
+    timeout_s: float = 300.0,
 ) -> bytes:
-    """Encode a local WAV to CBR MP3 with libmp3lame; returns the MP3 bytes."""
+    """Encode a local WAV to CBR MP3 (MPEG-1 layer III at `sample_rate`) with libmp3lame; returns the bytes."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "narration.mp3"
         cmd = [
             ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
-            "-i", str(wav_path), "-codec:a", "libmp3lame", "-b:a", bitrate, "-f", "mp3", str(out),
+            "-i", str(wav_path), "-codec:a", "libmp3lame", "-ar", str(sample_rate), "-b:a", bitrate,
+            "-f", "mp3", str(out),
         ]  # fmt: skip
         try:
             proc = subprocess.run(

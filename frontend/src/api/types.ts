@@ -64,6 +64,8 @@ export interface Generation {
   segments?: Segment[]
   /** History rows carry these summaries. */
   voice_name?: string | null
+  /** The voice was deleted after this narration was made (FR-5); history still shows its name. */
+  voice_deleted?: boolean
   segment_count?: number
   total_duration_s?: number | null
 }
