@@ -261,7 +261,7 @@ def foreign_data(data: Path) -> bool:
         return False
     import sqlite3
 
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)  # as_uri() escapes ?, # and %
     try:
         rows = 0
         for table in ("generations", "voices"):

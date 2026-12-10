@@ -147,3 +147,17 @@ def test_user_library_reached_through_a_symlink_is_still_refused(tmp_path, monke
     with pytest.raises(SystemExit) as exc:
         seed.main(["--data", str(link), "--no-jobs"])
     assert exc.value.code == 2 and "real Voiceloom library" in capsys.readouterr().err
+
+
+def test_foreign_data_check_handles_uri_special_characters_in_the_path(tmp_path):
+    from voiceloom.store.sqlite import SqliteMetadataStore
+
+    seed = _load_seed()
+    odd = tmp_path / "data?mode=rwc#100%"
+    odd.mkdir()
+    st = SqliteMetadataStore(odd / "voiceloom.db")
+    st.init_schema()
+    st.insert_generation(title="Real work", text="Mine.", voice_id="fake_a", segments=["Mine."])
+    st.close()
+    assert seed.foreign_data(odd) is True
+    assert not (tmp_path / "data").exists()  # the path was not cut at `?` or `#`
