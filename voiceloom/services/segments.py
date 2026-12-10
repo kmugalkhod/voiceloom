@@ -52,7 +52,12 @@ def _reopen(b: Backends, gen: dict[str, Any], skip: str | None = None) -> None:
         return
     b.store.update_generation(gen["id"], status="queued")
     for seg in b.store.list_segments(gen["id"]):
-        if seg["status"] == "queued" and seg["id"] != skip:
+        if seg["id"] == skip:
+            continue
+        if seg["status"] == "generating" and not b.queue.has_active_for_segment(seg["id"]):
+            # stranded by a worker that died mid-job and a cancel that dropped its re-queued job
+            seg = b.store.update_segment(seg["id"], expect_rev=seg["rev"], status="queued") or seg
+        if seg["status"] == "queued":
             b.queue.enqueue(
                 "generate_segment",
                 {"generation_id": gen["id"], "segment_id": seg["id"], "rev": seg["rev"]},

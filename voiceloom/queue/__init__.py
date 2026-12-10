@@ -43,6 +43,10 @@ class JobQueue(Protocol):
         """Cancel queued jobs for one segment (before re-enqueueing it after an edit)."""
         ...
 
+    def has_active_for_segment(self, segment_id: str) -> bool:
+        """True when a queued or running job exists for the segment."""
+        ...
+
     def requeue_orphans(self, live_worker_ids: set[str], max_attempts: int) -> tuple[int, list[Job]]:
         """Re-queue running jobs of dead workers; fail those out of attempts. Returns (requeued, failed jobs)."""
         ...

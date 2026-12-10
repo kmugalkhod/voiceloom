@@ -120,6 +120,14 @@ class SqliteJobQueue:
         row = self.store.fetch_one("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'")
         return int(row["n"]) if row else 0
 
+    def has_active_for_segment(self, segment_id: str) -> bool:
+        """True when a queued or running job exists for the segment."""
+        row = self.store.fetch_one(
+            "SELECT 1 AS x FROM jobs WHERE segment_id = ? AND status IN ('queued', 'running') LIMIT 1",
+            (segment_id,),
+        )
+        return row is not None
+
     def queued_for_generation(self, generation_id: str) -> list[Job]:
         rows = self.store.fetch_all(
             "SELECT * FROM jobs WHERE generation_id = ? AND status = 'queued' ORDER BY created_at",

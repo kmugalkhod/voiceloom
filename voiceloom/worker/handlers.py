@@ -100,6 +100,9 @@ def generate_segment(ctx: Context, job: Job) -> None:
     want_rev = payload.get("rev", seg["rev"])
     if gen is None or gen["status"] == "cancelled" or seg["rev"] != want_rev:
         log.info("discarding stale job %s for segment %s", job["id"], seg_id)
+        if gen is not None and seg["status"] == "generating" and seg["rev"] == want_rev:
+            # left `generating` by a worker that died mid-job: hand it back so a resume re-enqueues it
+            store.update_segment(seg_id, expect_rev=want_rev, status="queued")
         return
     if store.update_segment(seg_id, expect_rev=want_rev, status="generating", error=None) is None:
         return
@@ -117,6 +120,33 @@ def generate_segment(ctx: Context, job: Job) -> None:
 
     take = seg["take"] + 1
     key = f"segments/{gen['id']}/{seg_id}-{take}.wav"
+    try:
+        keep, old_blob = _store_take(ctx, seg, want_rev, key, take, result)
+    except Exception as exc:
+        # never leave the segment `generating`: a failed write or commit marks it failed
+        log.exception("could not store the take for segment %s", seg_id)
+        _quietly(ctx.blobs.delete, key)
+        _quietly(store.update_segment, seg_id, expect_rev=want_rev, status="failed", error=_short(exc))
+        raise JobError(_short(exc)) from exc
+    if not keep:
+        ctx.blobs.delete(key)
+        log.info("discarded stale take for segment %s", seg_id)
+    elif old_blob and old_blob != key:
+        ctx.blobs.delete(old_blob)
+
+
+def _quietly(fn: Any, *args: Any, **kwargs: Any) -> None:
+    try:
+        fn(*args, **kwargs)
+    except Exception:
+        log.exception("cleanup step %s failed", getattr(fn, "__name__", fn))
+
+
+def _store_take(
+    ctx: Context, seg: dict[str, Any], want_rev: int, key: str, take: int, result: Any
+) -> tuple[bool, str | None]:
+    """Write the take's audio and commit it if the segment is still current. Returns (kept, previous blob)."""
+    store, seg_id = ctx.store, seg["id"]
     ctx.blobs.put(key, wav_bytes(result.audio, result.sample_rate))
     old_blob = None
     with store.transaction():
@@ -135,11 +165,7 @@ def generate_segment(ctx: Context, job: Job) -> None:
             )
         elif cur is not None and cur["rev"] == want_rev:
             store.update_segment(seg_id, status="queued")  # cancelled while generating: abandon the take
-    if not keep:
-        ctx.blobs.delete(key)
-        log.info("discarded stale take for segment %s", seg_id)
-    elif old_blob and old_blob != key:
-        ctx.blobs.delete(old_blob)
+    return keep, old_blob
 
 
 # -- voices -----------------------------------------------------------------------------------------
@@ -269,17 +295,22 @@ def prepare_voice(ctx: Context, job: Job) -> None:
         ctx.manager.touch()
     # The user may have deleted the voice while this job ran. Re-check inside the same transaction that marks
     # it ready; if it is gone, remove what this job wrote instead (the delete has already removed the rest).
-    with store.transaction():
-        deleted = _voice_deleted(ctx, voice_id)
-        if not deleted:
-            store.update_voice(
-                voice_id,
-                status="ready",
-                error=None,
-                ref_text=ref_text,
-                transcript=transcript,
-                artifacts_blob=f"{prefix}/",
-            )
+    try:
+        with store.transaction():
+            deleted = _voice_deleted(ctx, voice_id)
+            if not deleted:
+                store.update_voice(
+                    voice_id,
+                    status="ready",
+                    error=None,
+                    ref_text=ref_text,
+                    transcript=transcript,
+                    artifacts_blob=f"{prefix}/",
+                )
+    except Exception as exc:  # never leave the voice `preparing`
+        log.exception("could not mark voice %s ready", voice_id)
+        _quietly(store.update_voice, voice_id, status="failed", error=_short(exc))
+        raise JobError(_short(exc)) from exc
     if deleted:
         log.info("voice %s was deleted during prepare_voice; removing its files", voice_id)
         ctx.blobs.delete_prefix(prefix)

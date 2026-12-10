@@ -470,3 +470,97 @@ def test_sigterm_finishes_current_job_then_exits(settings, tmp_path):
     hb = store.worker_status()
     assert hb["pid"] == proc.pid and hb["loaded_engine"] is None
     store.close()
+
+
+# -- review fixes: never leave a segment `generating` / a voice `preparing` ----------------------------
+def test_blob_write_failure_marks_segment_failed(settings, store, blobs, queue, monkeypatch):
+    gen, segs = enqueue_generation(store, queue, texts=["Disk full."])
+    real_put = blobs.put
+
+    def broken_put(key, data):
+        if key.startswith("segments/"):
+            raise OSError("No space left on device")
+        return real_put(key, data)
+
+    monkeypatch.setattr(blobs, "put", broken_put)
+    make_worker(settings, store, blobs, queue).drain()
+    seg = store.get_segment(segs[0]["id"])
+    assert seg["status"] == "failed" and "No space" in seg["error"]
+    assert store.fetch_one("SELECT status FROM jobs")["status"] == "failed"
+    assert store.get_generation(gen["id"])["status"] == "failed"
+
+
+def test_commit_failure_marks_segment_failed(settings, store, blobs, queue, monkeypatch):
+    gen, segs = enqueue_generation(store, queue, texts=["Commit me."])
+    real_update = store.update_segment
+
+    def broken_update(segment_id, **fields):
+        if fields.get("status") == "done":
+            raise RuntimeError("database is locked")
+        return real_update(segment_id, **fields)
+
+    monkeypatch.setattr(store, "update_segment", broken_update)
+    make_worker(settings, store, blobs, queue).drain()
+    seg = store.get_segment(segs[0]["id"])
+    assert seg["status"] == "failed" and "locked" in seg["error"]
+    assert not list(blobs.root.rglob("segments/**/*.wav"))  # the orphan take was removed
+
+
+def test_prepare_voice_commit_failure_marks_voice_failed(settings, store, blobs, queue, monkeypatch):
+    voice = _sample_voice(store, blobs, transcript="Words.", seconds=12)
+    jid = queue.enqueue("prepare_voice", {"voice_id": voice["id"]}, priority=PRIORITY_VOICE)
+    real_update = store.update_voice
+
+    def broken_update(voice_id, **fields):
+        if fields.get("status") == "ready":
+            raise RuntimeError("database is locked")
+        return real_update(voice_id, **fields)
+
+    monkeypatch.setattr(store, "update_voice", broken_update)
+    make_worker(settings, store, blobs, queue).drain()
+    assert store.get_voice(voice["id"])["status"] == "failed"
+    assert queue.get(jid)["status"] == "failed"
+
+
+def _crash_mid_segment(store, queue, texts):
+    """A worker claims the first job, marks its segment generating, then dies."""
+    gen, segs = enqueue_generation(store, queue, texts=texts)
+    store.write_heartbeat(worker_id="w-dead", pid=999_999, state="generating", loaded_engine="fake",
+                          current_job_id=None)  # fmt: skip
+    job = queue.claim("w-dead", "fake")
+    store.update_segment(job["segment_id"], status="generating")
+    return gen, job["segment_id"]
+
+
+def test_crash_then_cancel_then_restart_requeues_segment(settings, store, blobs, queue, client):
+    gen, sid = _crash_mid_segment(store, queue, ["A.", "B."])
+    assert client.post(f"/api/generations/{gen['id']}/cancel").status_code == 200
+    assert store.get_segment(sid)["status"] == "generating"  # its (dead) job still looks running
+    w = make_worker(settings, store, blobs, queue)
+    w.recover()
+    w.drain()  # the re-queued job is discarded (cancelled) and hands the segment back
+    assert store.get_segment(sid)["status"] == "queued"
+    other = [s for s in store.list_segments(gen["id"]) if s["id"] != sid][0]
+    client.post(f"/api/generations/{gen['id']}/segments/{other['id']}/regenerate")
+    w.drain()
+    assert [s["status"] for s in store.list_segments(gen["id"])] == ["done", "done"]
+    assert store.get_generation(gen["id"])["status"] == "done"
+
+
+def test_cancel_after_orphan_requeue_releases_generating_segment(settings, store, blobs, queue, client):
+    gen, sid = _crash_mid_segment(store, queue, ["A.", "B."])
+    make_worker(settings, store, blobs, queue).recover()  # job re-queued, segment still `generating`
+    client.post(f"/api/generations/{gen['id']}/cancel")  # drops the re-queued job
+    assert store.get_segment(sid)["status"] == "queued"
+    assert store.get_generation(gen["id"])["status"] == "cancelled"
+
+
+def test_resume_requeues_segment_stranded_generating(settings, store, blobs, queue, client):
+    gen, segs = enqueue_generation(store, queue, texts=["A.", "B."])
+    queue.cancel_for_generation(gen["id"])
+    store.update_generation(gen["id"], status="cancelled")
+    store.update_segment(segs[0]["id"], status="generating")  # stranded: no job behind it
+    client.post(f"/api/generations/{gen['id']}/segments/{segs[1]['id']}/regenerate")
+    assert store.get_segment(segs[0]["id"])["status"] == "queued"
+    make_worker(settings, store, blobs, queue).drain()
+    assert [s["status"] for s in store.list_segments(gen["id"])] == ["done", "done"]

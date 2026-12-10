@@ -247,6 +247,10 @@ def cancel(b: Backends, generation_id: str) -> dict[str, Any]:
         if row["status"] not in ACTIVE and row["status"] != "cancelled":
             raise AppError("not_cancellable", "This generation has already finished.", 409, {"status": row["status"]})
         b.queue.cancel_for_generation(generation_id)
+        for seg in b.store.list_segments(generation_id):
+            # a segment left `generating` with no job behind it (its worker died) is just waiting again
+            if seg["status"] == "generating" and not b.queue.has_active_for_segment(seg["id"]):
+                b.store.update_segment(seg["id"], expect_rev=seg["rev"], status="queued")
         if row["status"] != "cancelled":
             b.store.update_generation(generation_id, status="cancelled")
     return get(b, generation_id)
