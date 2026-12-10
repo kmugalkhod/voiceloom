@@ -228,7 +228,8 @@ describe('StudioPage: a narration', () => {
     renderStudio(`/studio/${GEN}`)
     expect(screen.getByRole('status')).toHaveTextContent('Loading narration…')
     expect(await screen.findByRole('heading', { name: 'Skerryvore – episode 1' })).toBeInTheDocument()
-    expect(screen.getByText('Heart · Kokoro')).toBeInTheDocument()
+    // The voice line comes from /api/voices, which can arrive after the narration.
+    expect(await screen.findByText('Heart · Kokoro')).toBeInTheDocument()
 
     const es = FakeEventSource.latest()
     expect(es.url).toBe(`/api/generations/${GEN}/events`)
