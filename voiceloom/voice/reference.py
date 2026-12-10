@@ -158,9 +158,10 @@ def pick_window(
 
     Edges in a silence (gap >= 120 ms, or the sample's edge) rank first; a run whose edge gap is shorter
     is still whole sentences and is only taken when no silent run of that range exists (AC-1's
-    "Egypt."/"A" joint is 100 ms). Windows of ``min_s``..``max_s`` win, by score (closeness to ``target``, speech ratio, loudness
-    evenness). Otherwise the run of ``fallback_min``..``hard_max`` closest to the range wins. ``None``
-    when no such run exists (the caller then falls back to the segment picker)."""
+    "Egypt."/"A" joint is 100 ms). Windows of ``min_s``..``max_s`` win, by score (closeness to
+    ``target``, speech ratio, loudness evenness). Otherwise the run of ``fallback_min``..``hard_max``
+    closest to the range wins. ``None`` when no such run exists (the caller then falls back to the
+    segment picker)."""
     if not sentences:
         return None
     mono = _mono(audio)
