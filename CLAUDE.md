@@ -19,6 +19,7 @@
 - Python 3.12 venv (uv), FastAPI backend, separate worker process; React + Vite + TypeScript frontend in `frontend/`.
 - Tests never load real TTS models: use the fake engine adapter.
 - Run locally with `./start.sh` (API + worker, opens the UI). No Docker for local use.
+- After upgrading, re-prepare cloned voices (Voices → Reference → Prepare again) so they get whole-sentence references and a seed; check clone quality with `scripts/bench.py --compare script.txt --voice <id>` (manual).
 <!-- Language/framework versions, patterns that matter, naming. -->
 
 ## Architecture
