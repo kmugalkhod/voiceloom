@@ -722,6 +722,32 @@ def test_prepare_voice_start_sentence_out_of_range_fails(settings, store, blobs,
     assert v["status"] == "failed" and "99" in v["error"]
 
 
+def test_repick_of_a_short_last_sentence_keeps_a_ready_voice(settings, store, blobs, queue):
+    """A last sentence of about 2 s can't be extended past the sample's end: the re-pick is refused before
+    ref.wav is written, so the ready voice keeps its old reference and stays ready."""
+    voice = _sample_voice(store, blobs, seconds=60)
+    asr = CountingTranscriber(text=TWELVE)
+    _prepare(settings, store, blobs, queue, voice["id"], asr)
+    prefix = f"voices/{voice['id']}"
+    sentences = [
+        {"index": 0, "start_s": 0.5, "end_s": 14.0, "text": "A long first sentence."},
+        {"index": 1, "start_s": 58.0, "end_s": 59.9, "text": "Short."},
+    ]
+    blobs.put(f"{prefix}/transcript.json", json.dumps({"language": "en", "sentences": sentences}).encode())
+    before = (blobs.get(f"{prefix}/ref.wav"), blobs.get(f"{prefix}/ref.json"), store.get_voice(voice["id"])["ref_text"])
+    store.update_voice(voice["id"], status="preparing")
+    queue.enqueue(
+        "prepare_voice",
+        {"voice_id": voice["id"], "start_sentence": 1, "previous_status": "ready"},
+        priority=PRIORITY_VOICE,
+    )
+    make_worker(settings, store, blobs, queue, transcriber=asr).drain()
+    v = store.get_voice(voice["id"])
+    assert v["status"] == "ready" and v["error"] is None
+    assert (blobs.get(f"{prefix}/ref.wav"), blobs.get(f"{prefix}/ref.json"), v["ref_text"]) == before
+    assert asr.calls == [True]  # the stored transcript was reused
+
+
 def test_prepare_voice_fills_a_missing_seed_and_keeps_an_existing_one(settings, store, blobs, queue):
     fresh = _sample_voice(store, blobs, seconds=30)
     assert fresh["seed"] is None

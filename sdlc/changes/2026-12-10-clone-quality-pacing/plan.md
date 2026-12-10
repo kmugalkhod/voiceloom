@@ -174,3 +174,4 @@ Each step leaves `python3 .sdlc/bin/sdlc.py verify` green. Steps 2–5 are indep
 
 ## Deviations
 <!-- Appended during build: date — what changed vs the plan — why. -->
+- 2026-12-10 — Review fix (Important, bugs): a re-pick whose window is shorter than `REF_MIN_S` (a short last sentence the window cannot extend past) now raises `RepickError` in `prepare_voice` before `ref.wav` is written, so a ready voice keeps its old reference and stays ready (FR-6 intent). Test: `tests/test_worker.py::test_repick_of_a_short_last_sentence_keeps_a_ready_voice`.

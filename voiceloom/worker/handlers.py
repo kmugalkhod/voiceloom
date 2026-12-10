@@ -37,7 +37,7 @@ class JobError(RuntimeError):
 
 
 class RepickError(JobError):
-    """A re-pick asked for a start sentence the sample does not have (or one too long to use)."""
+    """A re-pick asked for a start sentence the sample does not have (or one too long or too short to use)."""
 
 
 @dataclass
@@ -405,6 +405,12 @@ def prepare_voice(ctx: Context, job: Job) -> None:
             start, end, ref_text = pick_reference_window(result.segments, audio, sr, settings.clone_ref_s)
             ref_text = ref_text or result.text.strip()
         ref = audio[int(start * sr) : int(end * sr)]
+        if start_sentence is not None and len(ref) / sr < REF_MIN_S:
+            # Checked before writing, so a ready voice keeps its old ref.wav (e.g. a short last sentence that the
+            # window cannot extend past).
+            raise RepickError(
+                f"Sentence {start_sentence} gives a {len(ref) / sr:.1f} s clip; it must be {REF_MIN_S:g} s or more."
+            )
         ctx.blobs.put(f"{prefix}/ref.wav", wav_bytes(ref, sr))
         _check_reference(_local_file(ctx, f"{prefix}/ref.wav"))
         seed = _ensure_seed(ctx, voice_id)
@@ -425,8 +431,9 @@ def prepare_voice(ctx: Context, job: Job) -> None:
             ctx.blobs.delete_prefix(prefix)
             return
         if _keeps_old_reference(ctx, payload, prefix, exc):
-            # A bad re-pick index (the API could not check it: no transcript.json yet) leaves a ready voice ready
-            # with its old reference; the transcript.json written above lets the next re-pick be checked up front.
+            # A bad re-pick index (the API could not check it: no transcript.json yet) or a window too short to use
+            # leaves a ready voice ready with its old reference; the transcript.json written above lets the next
+            # re-pick index be checked up front.
             log.warning("re-pick for voice %s failed, keeping its reference: %s", voice_id, exc)
             store.update_voice(voice_id, status="ready", error=None)
         else:
