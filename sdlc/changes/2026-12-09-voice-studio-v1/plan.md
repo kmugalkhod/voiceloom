@@ -293,6 +293,11 @@ streams once step 1 is in.
   T-30: before the app starts it builds `frontend/dist` (`npm --prefix frontend run build`) when the build is
   missing or older than `frontend/index.html` or `frontend/src`; a failed build stops the start;
   `VOICELOOM_DEV_SKIP_BUILD=1` skips it.
+- 2026-12-10 — Voices UI (T-9): `src/components/Modal.tsx` holds the shared modal layer (portal, scrim, focus
+  trap, Esc, focus restore) used by ConfirmDialog and CloneVoiceDialog. The stock VoiceCard shows its licence as
+  the card's tooltip; the visible licence lines (Kokoro under stock voices, Qwen3-TTS/Whisper in the dialog) are
+  passed in by the Voices page from `/api/voices` (T-10), never hardcoded. `VoicesPage` gets a first cut (page head,
+  "Clone a voice", the created voices) so the dialog can be used in a browser before T-10.
 - ExportMenu enabled on partial per approved mockup (spec UX said disabled); the 409 notice lists not-ready sentences (T-23, lead decision)
 - 2026-12-10 — Backend core (T-6, T-11 to T-14, dev-1):
   - `Transcriber.transcribe` returns `TranscriptResult(text, segments, language)` rather than a bare segment list,
