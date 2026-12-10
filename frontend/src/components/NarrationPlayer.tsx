@@ -1,6 +1,7 @@
-// Sticky narration player (design "Studio – done, playing"): plays the done segments in order with the
-// pause gap between them, moves the active block, the playhead and "Sentence n of N", and tells the page
-// which segment is playing so the row can show its now-playing highlight.
+// Sticky narration player (design "Studio – done, playing"): plays the done segments in order, waiting each
+// segment's own `pause_after_ms` (legacy segments: the generation's uniform pause) before the next one, moves
+// the active block, the playhead and "Part/Sentence n of N", and tells the page which segment is playing so
+// the row can show its now-playing highlight.
 
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { segmentAudioUrl } from '../api/client'
@@ -15,8 +16,10 @@ export interface NarrationPlayerHandle {
 
 export interface NarrationPlayerProps {
   segments: Segment[]
-  /** Gap between sentences, from the generation settings (default 300 ms). */
+  /** Gap after legacy segments with no `pause_after_ms`, from the generation settings (default 300 ms). */
   pauseMs?: number
+  /** Script-paced narration: the player says "Part n of N". Default: any segment has a boundary. */
+  scriptPaced?: boolean
   /** Start playing from the first sentence on mount (History "play"). */
   autoPlay?: boolean
   /** Called with the active segment id (or null when stopped at the end) and whether it is playing. */
@@ -44,6 +47,7 @@ function prefersReducedMotion(): boolean {
 export function NarrationPlayer({
   segments,
   pauseMs = 300,
+  scriptPaced,
   autoPlay = false,
   onActiveChange,
   ref,
@@ -55,14 +59,17 @@ export function NarrationPlayer({
         .sort((a, b) => a.idx - b.idx),
     [segments],
   )
-  const gapS = pauseMs / 1000
+  /** The silence after playable segment i: its own pause, or the uniform one for a legacy segment. */
+  const gapMs = useCallback((i: number) => playable[i]?.pause_after_ms ?? pauseMs, [playable, pauseMs])
   const starts = useMemo(() => {
     const out: number[] = []
     for (let i = 0; i < playable.length; i++) {
-      out.push(i === 0 ? 0 : out[i - 1] + (playable[i - 1].duration_s ?? 0) + gapS)
+      out.push(i === 0 ? 0 : out[i - 1] + (playable[i - 1].duration_s ?? 0) + gapMs(i - 1) / 1000)
     }
     return out
-  }, [playable, gapS])
+  }, [playable, gapMs])
+  const unit = (scriptPaced ?? segments.some((s) => s.brk != null)) ? 'part' : 'sentence'
+  const Unit = unit === 'part' ? 'Part' : 'Sentence'
   const total = playable.length
     ? starts[playable.length - 1] + (playable[playable.length - 1].duration_s ?? 0)
     : 0
@@ -145,7 +152,7 @@ export function NarrationPlayer({
     gapTimer.current = window.setTimeout(() => {
       gapTimer.current = null
       startAt(next)
-    }, pauseMs)
+    }, gapMs(current))
   }
 
   // Tell the page which row is playing, and keep that row in view.
@@ -197,8 +204,8 @@ export function NarrationPlayer({
         <button
           type="button"
           className="ibtn"
-          aria-label="Previous sentence"
-          title="Previous sentence"
+          aria-label={`Previous ${unit}`}
+          title={`Previous ${unit}`}
           disabled={current === 0}
           onClick={() => startAt(current - 1)}
         >
@@ -215,8 +222,8 @@ export function NarrationPlayer({
         <button
           type="button"
           className="ibtn"
-          aria-label="Next sentence"
-          title="Next sentence"
+          aria-label={`Next ${unit}`}
+          title={`Next ${unit}`}
           disabled={current >= N - 1}
           onClick={() => startAt(current + 1)}
         >
@@ -226,7 +233,10 @@ export function NarrationPlayer({
       <div className="timeline-wrap">
         <div className="timeline-top">
           <span className="tl-now">
-            <strong>Sentence {n}</strong> of {N}
+            <strong>
+              {Unit} {n}
+            </strong>{' '}
+            of {N}
           </span>
           <span className="tl-time">
             <span className="tc">{formatClock(position)}</span> / <span className="tc">{formatClock(total)}</span>
@@ -240,7 +250,7 @@ export function NarrationPlayer({
           aria-valuemin={0}
           aria-valuemax={Math.round(total)}
           aria-valuenow={Math.round(position)}
-          aria-valuetext={`Sentence ${n} of ${N}, ${formatClock(position, false)} of ${formatClock(total, false)}`}
+          aria-valuetext={`${Unit} ${n} of ${N}, ${formatClock(position, false)} of ${formatClock(total, false)}`}
           onKeyDown={onKeyDown}
         >
           {playable.map((s, i) => {

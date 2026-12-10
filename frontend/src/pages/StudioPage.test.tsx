@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -216,9 +216,76 @@ describe('StudioPage: new narration', () => {
       title: 'Skerryvore – episode 1',
       text: 'One. Two. Three.',
       voice_id: 'kokoro:af_heart',
-      settings: { speed: 1, pause_ms: 300 },
+      // the slider was not moved: no pause_ms, so the server's script pauses apply (FR-15)
+      settings: { speed: 1 },
     })
     expect(await screen.findByRole('heading', { name: 'Skerryvore – episode 1' })).toBeInTheDocument()
+  })
+
+  it('shows "Sentence pause 350 ms" and sends pause_ms only after the slider moves', async () => {
+    stubApi()
+    renderStudio('/studio')
+    expect(screen.getByText(/Sentence pause 350 ms/)).toBeInTheDocument()
+    const slider = screen
+      .getAllByRole('slider', { hidden: true })
+      .find((el) => el.getAttribute('aria-valuetext')?.endsWith('milliseconds')) as HTMLInputElement
+    expect(slider.closest('label')).toHaveTextContent(/^Sentence pause350 ms/)
+    expect(slider).toHaveValue('350')
+    fireEvent.change(slider, { target: { value: '500' } })
+    expect(screen.getByText(/Sentence pause 500 ms/)).toBeInTheDocument()
+    await userEvent.type(screen.getByRole('textbox', { name: 'Script' }), 'One. Two.')
+    await pickVoice('Heart')
+    await waitFor(() => expect(generateButton()).toBeEnabled())
+    await userEvent.click(generateButton())
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/generations')).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/generations')
+    expect((post?.body as { settings: unknown }).settings).toEqual({ speed: 1, pause_ms: 500 })
+  })
+})
+
+describe('StudioPage: a script-paced narration', () => {
+  const pieces: [string, 'line' | 'paragraph' | 'ellipsis' | 'end', number][] = [
+    ['The Ganga. It flows east.', 'line', 350],
+    ['Why?', 'paragraph', 900],
+    ['It waits...', 'ellipsis', 800],
+    ['and then it floods. Done.', 'end', 0],
+  ]
+  const paced = () =>
+    generation({
+      settings: { speed: 1, pacing: 'script' },
+      segments: pieces.map(([text, brk, pause], i) => ({
+        id: `S${i + 1}`,
+        generation_id: GEN,
+        idx: i + 1,
+        text,
+        status: 'queued' as const,
+        error: null,
+        duration_s: null,
+        take: 1,
+        brk,
+        pause_after_ms: pause,
+      })),
+    })
+
+  it('shows parts, the sentence pause and the pause markers', async () => {
+    stubApi({ detail: () => json(paced()) })
+    const { container } = renderStudio(`/studio/${GEN}`)
+    expect(await screen.findByRole('list', { name: 'Parts' })).toBeInTheDocument()
+    expect(screen.getByText('Sentence pause 350 ms')).toBeInTheDocument()
+    expect(screen.getByText(/\/ 4 parts/)).toBeInTheDocument()
+    expect(Array.from(container.querySelectorAll('.seg-pause')).map((m) => m.textContent)).toEqual([
+      '0.35 s',
+      '¶0.9 s',
+      '…0.8 s',
+    ])
+  })
+
+  it('a legacy narration keeps "Pause 300 ms", sentences and no markers', async () => {
+    stubApi()
+    const { container } = renderStudio(`/studio/${GEN}`)
+    expect(await screen.findByRole('list', { name: 'Sentences' })).toBeInTheDocument()
+    expect(screen.getByText('Pause 300 ms')).toBeInTheDocument()
+    expect(container.querySelectorAll('.seg-pause')).toHaveLength(0)
   })
 })
 

@@ -87,6 +87,42 @@ describe('NarrationPlayer', () => {
   })
 })
 
+describe('NarrationPlayer per-segment pauses (FR-20)', () => {
+  // AC-9: line 350, paragraph 900, ellipsis 800, end 0
+  const paced: Segment[] = [
+    { ...seg(0, 2), brk: 'line', pause_after_ms: 350 },
+    { ...seg(1, 1), brk: 'paragraph', pause_after_ms: 900 },
+    { ...seg(2, 1), brk: 'ellipsis', pause_after_ms: 800 },
+    { ...seg(3, 2), brk: 'end', pause_after_ms: 0 },
+  ]
+
+  function waitsBetween(container: HTMLElement, from: number, ms: number) {
+    fireEvent.ended(audio(container))
+    act(() => void vi.advanceTimersByTime(ms - 1))
+    expect(activeBlock()).toBe(from)
+    act(() => void vi.advanceTimersByTime(1))
+    expect(activeBlock()).toBe(from + 1)
+  }
+
+  it("waits each segment's own pause_after_ms before the next one", () => {
+    const { container } = render(<NarrationPlayer segments={paced} pauseMs={300} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Play narration' }))
+    waitsBetween(container, 0, 350)
+    waitsBetween(container, 1, 900)
+    waitsBetween(container, 2, 800)
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', 'Part 4 of 4, 0:06 of 0:08')
+    expect(screen.getByRole('button', { name: 'Previous part' })).toBeInTheDocument()
+  })
+
+  it('a legacy narration waits the uniform pauseMs', () => {
+    const { container } = render(<NarrationPlayer segments={segments} pauseMs={450} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Play narration' }))
+    waitsBetween(container, 0, 450)
+    waitsBetween(container, 1, 450)
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', 'Sentence 3 of 3, 0:05 of 0:07')
+  })
+})
+
 describe('formatClock', () => {
   it('formats minutes, seconds and milliseconds', () => {
     expect(formatClock(62.24)).toBe('1:02.240')
