@@ -389,3 +389,9 @@ streams once step 1 is in.
   renders at the end of the page content (the mockup draws it just outside `main.content`) and only once the
   narration is `done`. Edits, regenerates, inserts and deletes call `resume()` on the event stream instead of
   patching rows locally. Cancel shows the cancelled state as soon as `POST /cancel` succeeds.
+- 2026-12-10 — T-37 (dev-1, lead decision): a theme toggle in the sidebar footer, beside "Runs on this Mac" (the
+  mockup has no theme control). It is an icon button named "Light theme" with `aria-pressed` (a sun icon, and a moon
+  while light is on; the moon symbol is added to the sprite in index.html). It sets `data-theme` on `<html>` and
+  saves the choice in localStorage (`voiceloom-theme`); `main.tsx` applies the saved theme before the first render,
+  and dark stays the default. No "System" option yet. The mobile layout has no sidebar, so the toggle is desktop-only
+  for now. Also, /studio/:id treats a 422 (malformed id) like a 404 and shows the not-found state.

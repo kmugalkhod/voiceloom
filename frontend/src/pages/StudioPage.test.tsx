@@ -306,6 +306,15 @@ describe('StudioPage: a narration', () => {
   })
 })
 
+describe('StudioPage: a malformed narration id', () => {
+  it('shows the not-found state for a 422, not a retry that cannot succeed', async () => {
+    stubApi({ detail: () => json({ error: { code: 'validation_error', message: 'The request is not valid.' } }, 422) })
+    renderStudio(`/studio/${GEN}`)
+    expect(await screen.findByRole('heading', { name: 'This narration doesn’t exist' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+  })
+})
+
 describe('formatting', () => {
   it('formats speed and pause like the mockup', () => {
     expect(formatSpeed(1)).toBe('1.0×')

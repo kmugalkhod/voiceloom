@@ -198,7 +198,8 @@ function NarrationView({ id }: { id: string }) {
       .then((generation) => setLoad({ state: 'ready', generation }))
       .catch((err: unknown) => {
         if (ctrl.signal.aborted) return
-        if (err instanceof ApiError && err.status === 404) setLoad({ state: 'missing' })
+        // A malformed id (422) can never load either, so it gets the same not-found state as an unknown one.
+        if (err instanceof ApiError && (err.status === 404 || err.status === 422)) setLoad({ state: 'missing' })
         else setLoad((prev) => (prev.state === 'ready' ? prev : { state: 'error', message: err instanceof ApiError ? err.message : 'Unknown error.' }))
       })
     return () => ctrl.abort()
