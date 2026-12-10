@@ -74,9 +74,9 @@ const PREVIEW_MAX_POLLS = 80
 
 let stopCurrentPreview: (() => void) | null = null
 
-type PreviewState = 'idle' | 'loading' | 'playing'
+export type PreviewState = 'idle' | 'loading' | 'playing'
 
-function usePreview(voiceId: string) {
+export function usePreview(voiceId: string) {
   const [state, setState] = useState<PreviewState>('idle')
   const session = useRef<{ cancelled: boolean; audio?: HTMLAudioElement; url?: string; timer?: ReturnType<typeof setTimeout> } | null>(null)
 
@@ -133,12 +133,22 @@ function usePreview(voiceId: string) {
   return { state, toggle: () => (state === 'idle' ? start() : stop()) }
 }
 
-function PreviewButton({ voice, state, onToggle }: { voice: Voice; state: PreviewState; onToggle: () => void }) {
+export function PreviewButton({
+  voice,
+  state,
+  onToggle,
+  small = false,
+}: {
+  voice: Voice
+  state: PreviewState
+  onToggle: () => void
+  small?: boolean
+}) {
   const label = state === 'playing' ? `Stop preview of ${voice.name}` : `Preview ${voice.name}`
   return (
     <button
       type="button"
-      className={state === 'playing' ? 'ibtn ibtn-on' : 'ibtn'}
+      className={['ibtn', small && 'ibtn-s', state === 'playing' && 'ibtn-on'].filter(Boolean).join(' ')}
       aria-label={label}
       title={label}
       aria-busy={state === 'loading' || undefined}
