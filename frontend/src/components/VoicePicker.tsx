@@ -85,25 +85,29 @@ export function VoicePicker({ voices, value, onChange }: VoicePickerProps) {
         className={selected ? 'picker-btn' : 'picker-btn picker-empty'}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-labelledby={`${labelId} ${labelId}-v`}
+        aria-labelledby={`${labelId} ${labelId}-n ${labelId}-m`}
         onClick={() => setOpen((o) => !o)}
         disabled={voices === null}
       >
         {selected ? (
           <>
             <VoiceOrb voiceId={selected.id} />
-            <span className="picker-text" id={`${labelId}-v`}>
-              <span className="picker-name">{selected.name}</span>
-              <span className="picker-meta">{voiceSummary(selected)}</span>
+            <span className="picker-text">
+              <span className="picker-name" id={`${labelId}-n`}>
+                {selected.name}
+              </span>
+              <span className="picker-meta" id={`${labelId}-m`}>
+                {voiceSummary(selected)}
+              </span>
             </span>
           </>
         ) : (
           <>
-            <span className="picker-name" id={`${labelId}-v`}>
+            <span className="picker-name" id={`${labelId}-n`}>
               {voices === null ? 'Loading voices…' : 'Choose a voice'}
             </span>
             {voices !== null && (
-              <span className="picker-meta">
+              <span className="picker-meta" id={`${labelId}-m`}>
                 {stockCount} stock · {mineCount} of yours
               </span>
             )}

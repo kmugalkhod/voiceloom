@@ -371,3 +371,11 @@ streams once step 1 is in.
   `cancelled` chip. SegmentRow (T-19, not merged yet) must render its chip through this helper.
 - 2026-12-10 — T-32 (dev-1, lead): T-32 tagged on the 'History – populated' mockup frame so fidelity can check seeded
   data; seed command set in sdlc.yaml by the lead (F-12)
+- 2026-12-10 — T-20 (dev-1): Generate is also disabled while the worker is offline (the task's criterion); the
+  mockup has no reason copy for it, so the line reads "The worker isn’t running. Generate is back when it is." The
+  reasons are checked in this order: empty script, over the limit, no ready voice, worker offline. The voice picker's
+  keyboard highlight reuses the option hover colour (`.opt:hover,.opt-active` in app.css), and its preview buttons
+  reuse T-9's `usePreview`/`PreviewButton` (now exported from VoiceCard, with a `small` size). The NarrationPlayer
+  renders at the end of the page content (the mockup draws it just outside `main.content`) and only once the
+  narration is `done`. Edits, regenerates, inserts and deletes call `resume()` on the event stream instead of
+  patching rows locally. Cancel shows the cancelled state as soon as `POST /cancel` succeeds.
