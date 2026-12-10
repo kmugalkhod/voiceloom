@@ -202,7 +202,7 @@ function ClonedVoiceCard({ voice, onRenamed, onDeleted }: VoiceCardProps) {
 
   const meta = ['Cloned', engineName(voice.engine), languageLabel(voice.language)].filter(Boolean).join(' · ')
   const added = addedLabel(voice.created_at)
-  const cls = `vcard vcard-cloned vcard-${voice.status}${preview.state === 'playing' ? ' vcard-playing' : ''}`
+  const cls = `vcard vcard-cloned vcard-${voice.status}${preview.state === 'playing' ? ' vcard-playing' : ''}${menuOpen ? ' vcard-menu-open' : ''}`
 
   const doDelete = async () => {
     setBusy(true)

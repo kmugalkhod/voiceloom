@@ -371,3 +371,13 @@ streams once step 1 is in.
   `cancelled` chip. SegmentRow (T-19, not merged yet) must render its chip through this helper.
 - 2026-12-10 — T-32 (dev-1, lead): T-32 tagged on the 'History – populated' mockup frame so fidelity can check seeded
   data; seed command set in sdlc.yaml by the lead (F-12)
+- 2026-12-10 — T-10 (dev-1): the Voices page builds the stock licence line from the stock voices' `licence` field in
+  `GET /api/voices` plus a display name per engine (`kokoro` → "Kokoro-82M"; the API has no model display name).
+  Cloned voices carry `licence: null`, so the clone dialog's line (Qwen3-TTS 1.7B Base, Apache-2.0; Whisper
+  large-v3-turbo, MIT) is the mockup's copy as a constant in `VoicesPage.tsx`. The page polls `GET /api/voices`
+  every 2 s only while a cloned voice is `preparing`. The loading state (no mockup frame) uses the existing `.skel`
+  shimmer inside `.vcard` tiles; a failed first load shows the `.notice-err` banner with "Try again".
+- 2026-12-10 — T-10 QA fix (dev-1): a hovered `.vcard` has a transform, so each card is its own stacking context
+  and the open ⋯ menu was painted under the next card, which took the clicks. The card whose menu is open gets
+  `vcard-menu-open` (`z-index:10`). Vitest now processes `app.css` (`test.css.include` in vite.config.ts) so a test
+  can read the stylesheet with `?raw` and check that rule.
