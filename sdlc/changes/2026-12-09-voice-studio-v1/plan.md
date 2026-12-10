@@ -445,3 +445,6 @@ streams once step 1 is in.
   closes only once no segment is generating; `segments_hash` includes the title and voice name; `start.sh` no
   longer wraps the worker in `nice`; `scripts/seed.py` refuses an unmarked non-empty data folder without
   `--force` (marker `.voiceloom-dev`, written by the devserver and seed.py).
+- 2026-12-10 — Review round 2: `preview_failed` carries a fixed message and `retry_after_s`; the job error is only
+  logged. The client's `useGenerationEvents` keeps a `cancelled` stream open until no segment is `generating`
+  (the server's rule), so the final segment event is applied. `seed.py` opens the DB with `Path.as_uri()`.
