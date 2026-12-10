@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +22,7 @@ from voiceloom.config import Settings
 from voiceloom.ids import is_valid_id
 from voiceloom.queue import Job
 from voiceloom.store import BlobStore
+from voiceloom.voice.reference import Sentence, pick_window, sentences_from_words, window_from
 from voiceloom.worker.manager import EngineManager
 
 log = logging.getLogger("voiceloom.worker")
@@ -32,6 +34,10 @@ PREVIEW_TEXT = "Hello! This is a short preview of my voice, so you can hear how 
 
 class JobError(RuntimeError):
     pass
+
+
+class RepickError(JobError):
+    """A re-pick asked for a start sentence the sample does not have (or one too long to use)."""
 
 
 @dataclass
@@ -90,6 +96,19 @@ def _speed(generation: dict[str, Any]) -> float:
     return min(1.3, max(0.7, speed))
 
 
+def voice_seed(ctx: Context, voice_id: str) -> int | None:
+    """The cloned voice's seed (FR-11); None for stock voices and for clones without one."""
+    if not is_valid_id(voice_id):
+        return None
+    row = ctx.store.get_voice(voice_id)
+    return None if row is None or row.get("seed") is None else int(row["seed"])
+
+
+def take_seed(base: int | None, take: int) -> int | None:
+    """Seed for the take being made: take 1 uses the voice's seed, each Regenerate the next one (seed + take - 1)."""
+    return None if base is None else base + take - 1
+
+
 def generate_segment(ctx: Context, job: Job) -> None:
     store, payload = ctx.store, job["payload"]
     seg_id = payload.get("segment_id") or job.get("segment_id")
@@ -108,9 +127,10 @@ def generate_segment(ctx: Context, job: Job) -> None:
         return
     try:
         engine_name, voice = resolve_voice(ctx, gen["voice_id"], job.get("engine"))
+        seed = take_seed(voice_seed(ctx, gen["voice_id"]), seg["take"] + 1)
         engine = ctx.manager.tts(engine_name)
         ctx.manager.set_state("generating")
-        result = engine.synthesize(seg["text"], voice, speed=_speed(gen))
+        result = engine.synthesize(seg["text"], voice, speed=_speed(gen), seed=seed)
     except Exception as exc:
         store.update_segment(seg_id, expect_rev=want_rev, status="failed", error=_short(exc))
         raise JobError(_short(exc)) from exc
@@ -252,44 +272,165 @@ def _voice_deleted(ctx: Context, voice_id: str) -> bool:
     return row is None or bool(row["deleted_at"])
 
 
+REF_MIN_S = 3.0  # the reference clip the clone engine accepts (checked with sf.info; no model is loaded)
+REF_MAX_S = 30.0
+REF_VERSION = 2
+
+
+def _check_reference(path: Path) -> float:
+    """Static length check of the written ref.wav (replaces the engine's prepare_voice, which loaded a model)."""
+    duration = float(sf.info(str(path)).duration)
+    if not REF_MIN_S <= duration <= REF_MAX_S:
+        raise JobError(f"The reference clip is {duration:.1f} s; it must be {REF_MIN_S:g}-{REF_MAX_S:g} s.")
+    return duration
+
+
+def _transcribe(ctx: Context, sample: Path, language: str | None) -> Any:
+    """Transcribe with word timestamps, then free Whisper (the next job loads its own model)."""
+    try:
+        return ctx.manager.transcriber().transcribe(sample, language, words=True)
+    finally:
+        _quietly(ctx.manager.unload)
+
+
+def _sentences_of(result: Any) -> list[Sentence]:
+    return sentences_from_words(w for seg in result.segments for w in (getattr(seg, "words", None) or ()))
+
+
+def _load_sentences(ctx: Context, key: str) -> list[Sentence] | None:
+    """The sentence list from transcript.json, or None when the file is missing or unreadable."""
+    if not ctx.blobs.exists(key):
+        return None
+    try:
+        data = json.loads(ctx.blobs.get(key))
+        return [
+            Sentence(index=int(s["index"]), start_s=float(s["start_s"]), end_s=float(s["end_s"]), text=str(s["text"]))
+            for s in data["sentences"]
+        ]
+    except (ValueError, KeyError, TypeError):
+        log.warning("unreadable %s; transcribing again", key)
+        return None
+
+
+def _write_transcript(ctx: Context, key: str, sentences: list[Sentence], language: str | None) -> None:
+    payload = {"language": language, "sentences": [s.to_dict() for s in sentences]}
+    ctx.blobs.put(key, json.dumps(payload).encode())
+
+
+def _ensure_seed(ctx: Context, voice_id: str) -> int:
+    """The voice's seed; a voice without one (cloned before seeds existed) gets a random one, set only if NULL."""
+    with ctx.store.transaction() as tx:
+        tx.execute("UPDATE voices SET seed = ? WHERE id = ? AND seed IS NULL", (secrets.randbelow(2**31), voice_id))
+        row = ctx.store.get_voice(voice_id)
+    return int(row["seed"])  # type: ignore[index]
+
+
+def _keeps_old_reference(ctx: Context, payload: dict[str, Any], prefix: str, exc: BaseException) -> bool:
+    """True when a failed re-pick should leave the voice as it was: it was ready and its reference is intact."""
+    return (
+        isinstance(exc, RepickError)
+        and payload.get("previous_status") == "ready"
+        and ctx.blobs.exists(f"{prefix}/ref.wav")
+        and ctx.blobs.exists(f"{prefix}/ref.json")
+    )
+
+
 def prepare_voice(ctx: Context, job: Job) -> None:
-    store = ctx.store
-    voice_id = job["payload"]["voice_id"]
+    """Pick the clone reference and write ref.wav, ref.json (v2) and transcript.json.
+
+    Payload {voice_id, start_sentence?}. Without start_sentence, the sample is transcribed with word timestamps and
+    the best whole-sentence window is picked (falling back to the segment picker, method "segments"). With it, the
+    window starts at that sentence, reusing transcript.json (transcribing first only if it is missing). No TTS model
+    is loaded: the reference is only length-checked."""
+    store, payload = ctx.store, job["payload"]
+    voice_id = payload["voice_id"]
+    start_sentence = payload.get("start_sentence")
     voice = store.get_voice(voice_id)
     if voice is None or voice["deleted_at"]:
         return
     prefix = f"voices/{voice_id}"
+    transcript_key = f"{prefix}/transcript.json"
+    settings = ctx.settings
     try:
         sample = _local_file(ctx, voice["sample_blob"])
         audio, sr = sf.read(str(sample), dtype="float32", always_2d=False)
         if audio.ndim > 1:
             audio = audio.mean(axis=1)
-        # Always transcribe and cut a short reference (~VOICELOOM_CLONE_REF_S): the clone engine reads the whole
-        # reference before every sentence (NFR-3). A typed transcript is kept only as the voice's metadata; the
-        # reference text comes from the Whisper segments inside the window, so words and audio match.
-        typed = (voice["transcript"] or "").strip()
-        result = ctx.manager.transcriber().transcribe(sample, voice["language"])
-        heard = result.text.strip()
-        if not heard:
-            raise JobError("No speech was found in the sample.")
-        transcript = typed or heard
-        start, end, ref_text = pick_reference_window(result.segments, audio, sr, ctx.settings.clone_ref_s)
-        ref_text = ref_text or heard
+        duration = len(audio) / sr
+        # A typed transcript is kept only as the voice's metadata; ref_text always comes from the recognised words
+        # inside the window, so words and audio match (T-29).
+        transcript = (voice["transcript"] or "").strip() or None
+        sentences = _load_sentences(ctx, transcript_key) if start_sentence is not None else None
+        result = None
+        if sentences is None:
+            result = _transcribe(ctx, sample, voice["language"])
+            heard = result.text.strip()
+            if not heard:
+                raise JobError("No speech was found in the sample.")
+            transcript = transcript or heard
+            sentences = _sentences_of(result)
+            _write_transcript(ctx, transcript_key, sentences, result.language or voice["language"])
+
+        method, first, last = "sentences", None, None
+        if start_sentence is not None:
+            try:
+                window = window_from(
+                    sentences,
+                    int(start_sentence),
+                    target=settings.clone_ref_s,
+                    max_s=settings.clone_ref_max_s,
+                    hard_max=REF_MAX_S,
+                    duration_s=duration,
+                )
+            except IndexError as exc:
+                raise RepickError(f"There is no sentence {start_sentence} in the sample.") from exc
+            if window is None:
+                raise RepickError(f"Sentence {start_sentence} is longer than {REF_MAX_S:g} s.")
+        else:
+            window = pick_window(
+                sentences,
+                audio,
+                sr,
+                target=settings.clone_ref_s,
+                min_s=settings.clone_ref_min_s,
+                max_s=settings.clone_ref_max_s,
+                hard_max=REF_MAX_S,
+            )
+        if window is not None:
+            start, end, ref_text = window.start_s, window.end_s, window.text
+            first, last = window.start_sentence, window.end_sentence
+        else:  # no whole-sentence run (or no word timestamps): today's segment picker (FR-3)
+            assert result is not None  # a re-pick always has a window or raised above
+            method = "segments"
+            start, end, ref_text = pick_reference_window(result.segments, audio, sr, settings.clone_ref_s)
+            ref_text = ref_text or result.text.strip()
         ref = audio[int(start * sr) : int(end * sr)]
         ctx.blobs.put(f"{prefix}/ref.wav", wav_bytes(ref, sr))
-        meta = {"ref_text": ref_text, "language": voice["language"] or "en", "start_s": start, "end_s": end}
+        _check_reference(_local_file(ctx, f"{prefix}/ref.wav"))
+        seed = _ensure_seed(ctx, voice_id)
+        meta = {
+            "ref_text": ref_text,
+            "language": voice["language"] or "en",
+            "start_s": start,
+            "end_s": end,
+            "method": method,
+            "start_sentence": first,
+            "end_sentence": last,
+            "seed": seed,
+            "version": REF_VERSION,
+        }
         ctx.blobs.put(f"{prefix}/ref.json", json.dumps(meta).encode())
-        engine = ctx.manager.tts(voice["engine"])
-        with tempfile.TemporaryDirectory() as tmp:
-            engine.prepare_voice(_local_file(ctx, f"{prefix}/ref.wav"), ref_text, Path(tmp))
-            for extra in sorted(Path(tmp).iterdir()):
-                if extra.is_file():
-                    ctx.blobs.put(f"{prefix}/engine/{extra.name}", extra.read_bytes())
     except Exception as exc:
         if _voice_deleted(ctx, voice_id):  # deleted mid-job (its sample may be gone): just clean up
             ctx.blobs.delete_prefix(prefix)
             return
-        store.update_voice(voice_id, status="failed", error=_short(exc))
+        if _keeps_old_reference(ctx, payload, prefix, exc):
+            # A bad re-pick index (the API could not check it: no transcript.json yet) leaves a ready voice ready
+            # with its old reference; the transcript.json written above lets the next re-pick be checked up front.
+            log.warning("re-pick for voice %s failed, keeping its reference: %s", voice_id, exc)
+            store.update_voice(voice_id, status="ready", error=None)
+        else:
+            store.update_voice(voice_id, status="failed", error=_short(exc))
         raise JobError(_short(exc)) from exc
     finally:
         ctx.manager.touch()
@@ -327,7 +468,7 @@ def preview_voice(ctx: Context, job: Job) -> None:
     try:
         engine = ctx.manager.tts(engine_name)
         ctx.manager.set_state("generating")
-        result = engine.synthesize(payload.get("text") or PREVIEW_TEXT, voice)
+        result = engine.synthesize(payload.get("text") or PREVIEW_TEXT, voice, seed=voice_seed(ctx, voice_id))
     finally:
         ctx.manager.set_state("idle")
         ctx.manager.touch()

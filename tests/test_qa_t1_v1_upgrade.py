@@ -120,8 +120,10 @@ def test_v1_data_folder_opens_through_api_and_survives_restart(v1_folder):
     for t, new in NEW.items():
         assert new <= set(_cols(conn, t))
     assert conn.execute("SELECT count(*) FROM voices WHERE seed IS NOT NULL").fetchone()[0] == 0
-    paced = "SELECT count(*) FROM segments WHERE brk IS NOT NULL OR pause_after_ms IS NOT NULL"
-    assert conn.execute(paced).fetchone()[0] == 0
+    assert (
+        conn.execute("SELECT count(*) FROM segments WHERE brk IS NOT NULL OR pause_after_ms IS NOT NULL").fetchone()[0]
+        == 0
+    )
     conn.close()
 
 

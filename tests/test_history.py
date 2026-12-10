@@ -49,7 +49,7 @@ def test_deleted_voice_shows_as_deleted(client, store):
 def test_delete_removes_rows_and_blobs(client, settings, store, blobs, queue):
     from voiceloom.worker.runner import Worker
 
-    gen = create(client, "One. Two. Three.")
+    gen = create(client, "One.\nTwo.\nThree.")  # one per line: script pacing packs a line (FR-14)
     keep = create(client, "Keep me.")
     Worker(settings, store, blobs, queue, worker_id="w-test").drain()
     audio = [s["audio_blob"] for s in store.list_segments(gen["id"])]

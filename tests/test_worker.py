@@ -108,8 +108,8 @@ def test_stale_rev_result_discarded(settings, store, blobs, queue):
     sid = segs[0]["id"]
 
     class EditDuringSynth(FakeEngine):
-        def synthesize(self, text, voice, *, speed=1.0):
-            out = super().synthesize(text, voice, speed=speed)
+        def synthesize(self, text, voice, *, speed=1.0, seed=None):
+            out = super().synthesize(text, voice, speed=speed, seed=seed)
             store.update_segment(sid, text="Edited text.", rev=2, status="queued")  # the API edits meanwhile
             return out
 
@@ -141,8 +141,8 @@ def test_cancelled_generation_skips_and_abandons(settings, store, blobs, queue):
     gen, segs = enqueue_generation(store, queue, texts=["A.", "B."])
 
     class CancelDuringSynth(FakeEngine):
-        def synthesize(self, text, voice, *, speed=1.0):
-            out = super().synthesize(text, voice, speed=speed)
+        def synthesize(self, text, voice, *, speed=1.0, seed=None):
+            out = super().synthesize(text, voice, speed=speed, seed=seed)
             store.update_generation(gen["id"], status="cancelled")
             queue.cancel_for_generation(gen["id"])
             return out
@@ -224,9 +224,9 @@ def test_prepare_voice_transcribes_when_no_transcript(settings, store, blobs, qu
     calls = []
 
     class CountingASR(FakeTranscriber):
-        def transcribe(self, audio, language=None):
+        def transcribe(self, audio, language=None, *, words=False):
             calls.append(audio)
-            return super().transcribe(audio, language)
+            return super().transcribe(audio, language, words=words)
 
     voice = _sample_voice(store, blobs)
     queue.enqueue("prepare_voice", {"voice_id": voice["id"]}, priority=PRIORITY_VOICE, engine="fake")
@@ -241,8 +241,9 @@ def test_prepare_voice_transcribes_when_no_transcript(settings, store, blobs, qu
     assert ref.samplerate == 24000 and 5 <= ref.duration <= 30
     meta = json.loads(blobs.get(f"voices/{voice['id']}/ref.json"))
     assert meta["ref_text"] == v["ref_text"]
-    assert blobs.exists(f"voices/{voice['id']}/engine/ref.json")  # the engine's own artifacts
-    assert w.manager.loaded_engine == "fake"  # ASR was unloaded for the TTS engine
+    # prepare_voice no longer loads a TTS engine (ARCHITECTURE: length check only) and frees Whisper afterwards
+    assert not blobs.exists(f"voices/{voice['id']}/engine/ref.json")
+    assert w.manager.loaded_engine is None
 
 
 def test_prepare_voice_typed_transcript_still_cuts_a_short_whisper_window(settings, store, blobs, queue):
@@ -252,9 +253,9 @@ def test_prepare_voice_typed_transcript_still_cuts_a_short_whisper_window(settin
     asr_text = " ".join(f"Heard sentence number {i} of the sample." for i in range(12))
 
     class CountingASR(FakeTranscriber):
-        def transcribe(self, audio, language=None):
+        def transcribe(self, audio, language=None, *, words=False):
             calls.append(audio)
-            return super().transcribe(audio, language)
+            return super().transcribe(audio, language, words=words)
 
     voice = _sample_voice(store, blobs, transcript="The exact words I typed.", seconds=60)
     queue.enqueue("prepare_voice", {"voice_id": voice["id"]}, priority=PRIORITY_VOICE)
@@ -263,16 +264,19 @@ def test_prepare_voice_typed_transcript_still_cuts_a_short_whisper_window(settin
     assert len(calls) == 1 and v["status"] == "ready"
     assert v["transcript"] == "The exact words I typed."
     ref = sf.info(str(blobs.local_path(f"voices/{voice['id']}/ref.wav")))
-    assert 10 <= ref.duration <= settings.clone_ref_s + 1.05
+    assert settings.clone_ref_min_s <= ref.duration <= settings.clone_ref_max_s  # FR-3's preferred range
     meta = json.loads(blobs.get(f"voices/{voice['id']}/ref.json"))
     assert meta["end_s"] - meta["start_s"] == pytest.approx(ref.duration, abs=0.01)
-    # ref_text is exactly the Whisper sentences inside the window, not the typed transcript.
+    # ref_text is exactly the recognised words inside the window (FR-2), not the typed transcript.
+    heard = FakeTranscriber(text=asr_text).transcribe(blobs.local_path(voice["sample_blob"]), words=True)
     window = [
-        s.text
-        for s in FakeTranscriber(text=asr_text).transcribe(blobs.local_path(voice["sample_blob"])).segments
-        if s.start_s >= meta["start_s"] - 1e-6 and s.end_s <= meta["end_s"] + 1e-6
+        w.text
+        for seg in heard.segments
+        for w in seg.words
+        if w.start_s >= meta["start_s"] - 1e-6 and w.end_s <= meta["end_s"] + 1e-6
     ]
     assert v["ref_text"] == meta["ref_text"] == " ".join(window)
+    assert meta["method"] == "sentences" and v["ref_text"].endswith(".")
     assert "typed" not in v["ref_text"]
 
 
@@ -349,9 +353,9 @@ def test_cloned_voice_generation_uses_reference(settings, store, blobs, queue):
     seen = []
 
     class SeeVoice(FakeEngine):
-        def synthesize(self, text, voice, *, speed=1.0):
+        def synthesize(self, text, voice, *, speed=1.0, seed=None):
             seen.append(voice)
-            return super().synthesize(text, voice, speed=speed)
+            return super().synthesize(text, voice, speed=speed, seed=seed)
 
     voice = _sample_voice(store, blobs, transcript="Words.", seconds=12)
     queue.enqueue("prepare_voice", {"voice_id": voice["id"]}, priority=PRIORITY_VOICE)
@@ -632,3 +636,143 @@ def test_hf_cached_is_false_for_an_uncached_snapshot(tmp_path, monkeypatch):
     snap.mkdir(parents=True)
     (snap / "config.json").write_text("{}")
     assert hf_cached("voiceloom/cached-repo", rev) is True
+
+
+# -- prepare_voice v2: whole-sentence windows, transcript.json, re-pick, seed (FR-2..FR-6, FR-11) ---------------
+TWELVE = " ".join(f"Heard sentence number {i} of the sample." for i in range(12))
+
+
+class CountingTranscriber(FakeTranscriber):
+    def __init__(self, *, drop_words=False, **kw):
+        super().__init__(**kw)
+        self.calls = []
+        self.drop_words = drop_words
+
+    def transcribe(self, audio, language=None, *, words=False):
+        self.calls.append(words)
+        return super().transcribe(audio, language, words=words and not self.drop_words)
+
+
+def _prepare(settings, store, blobs, queue, voice_id, asr, recorder=None, **payload):
+    queue.enqueue("prepare_voice", {"voice_id": voice_id, **payload}, priority=PRIORITY_VOICE)
+    make_worker(settings, store, blobs, queue, factory=recorder or Recorder(), transcriber=asr).drain()
+    v = store.get_voice(voice_id)
+    ref = json.loads(blobs.get(f"voices/{voice_id}/ref.json"))
+    return v, ref
+
+
+def test_prepare_voice_writes_transcript_and_ref_v2(settings, store, blobs, queue):
+    voice = _sample_voice(store, blobs, seconds=60)
+    asr = CountingTranscriber(text=TWELVE)
+    v, ref = _prepare(settings, store, blobs, queue, voice["id"], asr)
+    assert v["status"] == "ready" and asr.calls == [True]
+    tr = json.loads(blobs.get(f"voices/{voice['id']}/transcript.json"))
+    assert [s["index"] for s in tr["sentences"]] == list(range(12))
+    assert set(tr["sentences"][0]) == {"index", "start_s", "end_s", "text"}
+    assert tr["sentences"][3]["text"] == "Heard sentence number 3 of the sample."
+    assert ref["method"] == "sentences" and ref["version"] == 2
+    assert 0 <= ref["start_sentence"] <= ref["end_sentence"] < 12
+    expected = " ".join(s["text"] for s in tr["sentences"][ref["start_sentence"] : ref["end_sentence"] + 1])
+    assert ref["ref_text"] == v["ref_text"] == expected
+    assert ref["seed"] == v["seed"] and 0 <= v["seed"] < 2**31
+    assert settings.clone_ref_min_s <= ref["end_s"] - ref["start_s"] <= settings.clone_ref_max_s
+
+
+def test_prepare_voice_falls_back_without_words(settings, store, blobs, queue):
+    """AC-3: Whisper returned no words, so the segment picker runs and ref.json says so."""
+    voice = _sample_voice(store, blobs, seconds=60)
+    v, ref = _prepare(settings, store, blobs, queue, voice["id"], CountingTranscriber(text=TWELVE, drop_words=True))
+    assert v["status"] == "ready" and v["ref_text"]
+    assert ref["method"] == "segments"
+    assert ref["start_sentence"] is None and ref["end_sentence"] is None
+    assert ref["ref_text"] == v["ref_text"] and ref["seed"] == v["seed"]
+    assert ref["end_s"] - ref["start_s"] <= settings.clone_ref_s + 1.0 + 1e-6
+
+
+def test_prepare_voice_start_sentence_reuses_transcript(settings, store, blobs, queue):
+    voice = _sample_voice(store, blobs, seconds=60)
+    asr = CountingTranscriber(text=TWELVE)
+    _prepare(settings, store, blobs, queue, voice["id"], asr)
+    tr = json.loads(blobs.get(f"voices/{voice['id']}/transcript.json"))
+    store.update_voice(voice["id"], status="preparing")
+    v, ref = _prepare(settings, store, blobs, queue, voice["id"], asr, start_sentence=3)
+    assert asr.calls == [True]  # no second transcription
+    assert v["status"] == "ready"
+    assert ref["start_sentence"] == 3 and ref["end_sentence"] >= 3 and ref["method"] == "sentences"
+    assert tr["sentences"][3]["start_s"] - 0.15 - 1e-6 <= ref["start_s"] <= tr["sentences"][3]["start_s"]
+    assert ref["ref_text"].startswith("Heard sentence number 3 ")
+    assert ref["end_s"] - ref["start_s"] <= settings.clone_ref_max_s
+    ref_wav = sf.info(str(blobs.local_path(f"voices/{voice['id']}/ref.wav")))
+    assert ref_wav.duration == pytest.approx(ref["end_s"] - ref["start_s"], abs=1 / 24000 + 1e-6)
+
+
+def test_prepare_voice_start_sentence_transcribes_when_transcript_missing(settings, store, blobs, queue):
+    voice = _sample_voice(store, blobs, seconds=60)
+    asr = CountingTranscriber(text=TWELVE)
+    v, ref = _prepare(settings, store, blobs, queue, voice["id"], asr, start_sentence=5)
+    assert asr.calls == [True] and v["status"] == "ready" and ref["start_sentence"] == 5
+    assert blobs.exists(f"voices/{voice['id']}/transcript.json")
+
+
+def test_prepare_voice_start_sentence_out_of_range_fails(settings, store, blobs, queue):
+    voice = _sample_voice(store, blobs, seconds=60)
+    queue.enqueue("prepare_voice", {"voice_id": voice["id"], "start_sentence": 99}, priority=PRIORITY_VOICE)
+    make_worker(settings, store, blobs, queue, transcriber=CountingTranscriber(text=TWELVE)).drain()
+    v = store.get_voice(voice["id"])
+    assert v["status"] == "failed" and "99" in v["error"]
+
+
+def test_prepare_voice_fills_a_missing_seed_and_keeps_an_existing_one(settings, store, blobs, queue):
+    fresh = _sample_voice(store, blobs, seconds=30)
+    assert fresh["seed"] is None
+    v, ref = _prepare(settings, store, blobs, queue, fresh["id"], CountingTranscriber())
+    assert v["seed"] is not None and 0 <= v["seed"] < 2**31 and ref["seed"] == v["seed"]
+    kept = store.update_voice(_sample_voice(store, blobs, seconds=30)["id"], seed=1234)
+    v2, ref2 = _prepare(settings, store, blobs, queue, kept["id"], CountingTranscriber())
+    assert v2["seed"] == 1234 and ref2["seed"] == 1234
+
+
+def test_prepare_voice_never_loads_a_tts_engine(settings, store, blobs, queue):
+    rec = Recorder()
+    voice = _sample_voice(store, blobs, seconds=60)
+    v, _ = _prepare(settings, store, blobs, queue, voice["id"], CountingTranscriber(text=TWELVE), recorder=rec)
+    store.update_voice(voice["id"], status="preparing")
+    _prepare(settings, store, blobs, queue, voice["id"], CountingTranscriber(text=TWELVE), recorder=rec,
+             start_sentence=2)  # fmt: skip
+    assert v["status"] == "ready" and rec.log == [] and rec.engines == {}
+
+
+def test_whisper_maps_words_defensively():
+    from types import SimpleNamespace
+
+    from voiceloom.engines.whisper import WhisperTranscriber
+
+    seg_words = [
+        {"word": " Hello", "start": 0.0, "end": 0.4},
+        {"text": "there.", "start": "0.5", "end": 0.9},
+        {"word": "", "start": 1.0, "end": 1.1},  # empty
+        {"word": "bad", "start": None, "end": 1.2},  # untimed
+        SimpleNamespace(word="obj", start=1.3, end=1.5),
+    ]
+    out = SimpleNamespace(
+        text="Hello there.",
+        language="en",
+        segments=[{"start": 0.0, "end": 1.6, "text": " Hello there.", "words": seg_words}],
+    )
+    seen = {}
+
+    class Model:
+        def generate(self, path, **kw):
+            seen.update(kw)
+            return out
+
+    asr = WhisperTranscriber()
+    asr._model = Model()
+    r = asr.transcribe("x.wav", "en-us", words=True)
+    assert seen["word_timestamps"] is True and seen["language"] == "en"
+    assert [(w.text, w.start_s, w.end_s) for w in r.segments[0].words] == [
+        ("Hello", 0.0, 0.4), ("there.", 0.5, 0.9), ("obj", 1.3, 1.5),
+    ]  # fmt: skip
+    seen.clear()
+    plain = asr.transcribe("x.wav", None)
+    assert "word_timestamps" not in seen and plain.segments[0].words == ()

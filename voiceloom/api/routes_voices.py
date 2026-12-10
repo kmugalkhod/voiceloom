@@ -1,4 +1,4 @@
-"""Voices routes (FR-1 to FR-5): list, preview, clone, rename, delete."""
+"""Voices routes (FR-1 to FR-7): list, preview, clone, rename, delete, re-prepare and the clone reference."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
@@ -40,6 +40,10 @@ def backends(
 
 class RenameBody(BaseModel):
     name: str
+
+
+class ReferenceBody(BaseModel):
+    start_sentence: int = Field(strict=True, ge=0)
 
 
 def _too_large(cap_mb: int) -> AppError:
@@ -107,6 +111,15 @@ async def clone_voice(request: Request, b: svc.Backends = Depends(backends)) -> 
     return JSONResponse(voice, status_code=202)
 
 
+def _blob_response(b: svc.Backends, key: str, headers: dict[str, str] | None = None) -> Response:
+    local = getattr(b.blobs, "local_path", None)
+    if local is not None:
+        path = local(key)
+        if os.path.isfile(path):
+            return FileResponse(path, media_type="audio/wav", headers=headers)
+    return StreamingResponse(b.blobs.open(key), media_type="audio/wav", headers=headers)
+
+
 @router.get("/voices/{voice_id}/preview", response_model=None)
 def voice_preview(voice_id: str, b: svc.Backends = Depends(backends)) -> Response:
     """The cached preview WAV, or 202 while the worker renders it (enqueued once)."""
@@ -115,12 +128,7 @@ def voice_preview(voice_id: str, b: svc.Backends = Depends(backends)) -> Respons
     result = svc.preview(b, voice_id)
     if not result.ready:
         return JSONResponse({"status": "pending"}, status_code=202, headers={"Retry-After": "1"})
-    local = getattr(b.blobs, "local_path", None)
-    if local is not None:
-        path = local(result.key)
-        if os.path.isfile(path):
-            return FileResponse(path, media_type="audio/wav")
-    return StreamingResponse(b.blobs.open(result.key), media_type="audio/wav")
+    return _blob_response(b, result.key)
 
 
 @router.patch("/voices/{voice_id}")
@@ -132,3 +140,26 @@ def rename_voice(voice_id: IdPath, body: RenameBody, b: svc.Backends = Depends(b
 def delete_voice(voice_id: IdPath, b: svc.Backends = Depends(backends)) -> Response:
     svc.delete(b, voice_id)
     return Response(status_code=204)
+
+
+# -- clone reference (FR-5 to FR-7). Ids are checked as ULIDs in the service: stock or malformed ids get 404. --
+
+
+@router.post("/voices/{voice_id}/prepare", status_code=202)
+def prepare_voice(voice_id: str, b: svc.Backends = Depends(backends)) -> dict[str, Any]:
+    return svc.prepare_again(b, voice_id)
+
+
+@router.get("/voices/{voice_id}/reference")
+def get_reference(voice_id: str, b: svc.Backends = Depends(backends)) -> dict[str, Any]:
+    return svc.get_reference(b, voice_id)
+
+
+@router.post("/voices/{voice_id}/reference", status_code=202)
+def set_reference(voice_id: str, body: ReferenceBody, b: svc.Backends = Depends(backends)) -> dict[str, Any]:
+    return svc.set_reference_start(b, voice_id, body.start_sentence)
+
+
+@router.get("/voices/{voice_id}/reference/audio", response_model=None)
+def reference_audio(voice_id: str, b: svc.Backends = Depends(backends)) -> Response:
+    return _blob_response(b, svc.reference_audio(b, voice_id), {"Cache-Control": "no-store"})

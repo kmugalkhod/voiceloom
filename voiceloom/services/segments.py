@@ -11,7 +11,17 @@ from typing import Any
 
 from voiceloom.errors import AppError
 from voiceloom.queue import PRIORITY_BULK, PRIORITY_INTERACTIVE
-from voiceloom.services.generations import Backends, get_row, resolve_voice_engine, segment_out
+from voiceloom.services.generations import (
+    Backends,
+    get_row,
+    is_script_paced,
+    resolve_voice_engine,
+    segment_out,
+    settings_of,
+)
+from voiceloom.text.pacing import boundary_of, pause_for
+
+RECOMPUTED_KINDS = ("sentence", "question")  # FR-18: the other kinds survive an edit
 
 
 def _segment_not_found() -> AppError:
@@ -89,6 +99,12 @@ def _drop_blobs(b: Backends, keys: list[str]) -> None:
         b.blobs.delete(key)
 
 
+def _pacing(b: Backends, gen: dict[str, Any], text: str) -> dict[str, Any]:
+    """The boundary and pause implied by a group's own text, for a script-paced generation (FR-18)."""
+    brk = boundary_of(text)
+    return {"brk": brk, "pause_after_ms": pause_for(brk, b.settings, settings_of(gen).get("pause_ms"))}
+
+
 def _requeue(b: Backends, generation_id: str, segment_id: str, text: str | None) -> dict[str, Any]:
     """Shared by edit and regenerate: drop the queued job, bump rev, queue the segment, enqueue one job."""
     with b.store.transaction():
@@ -98,7 +114,9 @@ def _requeue(b: Backends, generation_id: str, segment_id: str, text: str | None)
         b.queue.drop_queued_for_segment(segment_id)
         fields: dict[str, Any] = {"status": "queued", "error": None, "rev": seg["rev"] + 1}
         if text is not None:
-            fields["text"] = text
+            fields["text"] = text  # never re-split (FR-18)
+            if seg.get("brk") in RECOMPUTED_KINDS:
+                fields.update(_pacing(b, gen, text))
         seg = b.store.update_segment(segment_id, **fields)
         assert seg is not None
         _enqueue(b, gen, seg)
@@ -125,7 +143,9 @@ def insert(b: Backends, generation_id: str, text: str | None, after_id: str | No
         if after_id is not None:
             _get(b, generation_id, after_id)
         _reopen(b, gen)
-        seg = b.store.insert_segment(generation_id, value, after_id=after_id)
+        pacing = _pacing(b, gen, value) if is_script_paced(gen) else {}
+        # the row before keeps its boundary and pause (FR-18)
+        seg = b.store.insert_segment(generation_id, value, after_id=after_id, **pacing)
         _enqueue(b, gen, seg)
         stale = _invalidate_exports(b, generation_id)
     _drop_blobs(b, stale)
@@ -133,7 +153,8 @@ def insert(b: Backends, generation_id: str, text: str | None, after_id: str | No
 
 
 def delete(b: Backends, generation_id: str, segment_id: str) -> None:
-    """Remove a segment, its queued job and its audio; the remaining positions close up."""
+    """Remove a segment, its queued job and its audio; the remaining positions close up. The pause after
+    the row before it is unchanged (FR-18)."""
     with b.store.transaction():
         get_row(b, generation_id)
         seg = _get(b, generation_id, segment_id)
