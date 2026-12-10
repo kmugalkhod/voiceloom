@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 # Voiceloom container image (FR-21). Not used by start.sh and not built in CI.
 # One image, two entry commands:
-#   API:    docker run -p 7860:7860 -v voiceloom-data:/data voiceloom            (default CMD)
+#   API:    docker run -p 127.0.0.1:7860:7860 -v voiceloom-data:/data voiceloom  (default CMD)
+#   Publish on loopback only. Voiceloom has no authentication: the TrustedHost check (VOICELOOM_ALLOWED_HOSTS)
+#   only rejects unexpected Host headers, it is not authentication. Put real auth in front before exposing it.
 #   Worker: docker run -v voiceloom-data:/data voiceloom python -m voiceloom.worker
 # For a GPU host, build on a CUDA base and add a CUDA engine adapter: see docs/gpu-hosting.md.
 
