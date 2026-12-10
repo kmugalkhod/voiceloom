@@ -46,3 +46,9 @@ Declare them in plan.md Deviations. The review fix is declared. The compliance p
 ## CLAUDE.md updates
 - Stale: the Architecture list omits the new `voiceloom/voice/` package and describes `voiceloom/text/` only as segmenting. Proposed edit: "`voiceloom/text/`, `voiceloom/audio/` segmenting and pacing, upload normalising, export; `voiceloom/voice/` pure clone-reference sentence/window picker (no model imports)".
 - No repeated mistakes. The only earlier review (2026-12-09-voice-studio-v1) has no finding of this kind, so no new "Things Claude gets wrong" line is proposed.
+
+## Design fidelity (mockup vs live app)
+
+- T-14: PASS — 20/20 frame shots match, worst score 0.085 (≤ 0.12)
+- T-15: PASS — 20/20 frame shots match, worst score 0.085 (≤ 0.12)
+- T-16: PASS — 24/24 frame shots match, worst score 0.113 (≤ 0.12)
