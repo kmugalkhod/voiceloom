@@ -180,9 +180,7 @@ def pick_window(
             if dur < fallback_min:
                 continue
             silent = silent_start and _in_silence(_gap_after(sentences, j))
-            speech = sum(
-                (s.speech_s if s.speech_s is not None else s.end_s - s.start_s) for s in sentences[i : j + 1]
-            )
+            speech = sum((s.speech_s if s.speech_s is not None else s.end_s - s.start_s) for s in sentences[i : j + 1])
             ratio = min(1.0, speech / dur) if dur > 0 else 0.0
             closeness = max(0.0, 1.0 - abs(dur - target) / target)
             spread = float(np.std(loud[i : j + 1])) if j > i else 0.0

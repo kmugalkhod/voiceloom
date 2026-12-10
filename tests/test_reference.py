@@ -41,7 +41,6 @@ def build(sentences: list[tuple[str, float, float]], tail: list[W] | None = None
     return words, sentences_from_words(words)
 
 
-
 # ---------------------------------------------------------------------------- sentences_from_words
 
 
