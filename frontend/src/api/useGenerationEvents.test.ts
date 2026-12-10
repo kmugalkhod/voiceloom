@@ -206,6 +206,38 @@ describe('useGenerationEvents', () => {
   })
 })
 
+describe('useGenerationEvents: cancel', () => {
+  beforeEach(() => {
+    FakeEventSource.instances = []
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('keeps the stream open after a cancel until the generating segment settles, then stops', () => {
+    const { result } = renderHook(() =>
+      useGenerationEvents(GEN, initialGeneration(), { EventSourceImpl: ES, initialRetryMs: 10 }),
+    )
+    const es = FakeEventSource.latest()
+    act(() => {
+      es.open()
+      sendSnapshot(es, 4, gen('generating', 1, 3), [seg(1, 'done'), seg(2, 'generating'), seg(3, 'queued')])
+      es.emit('generation', gen('cancelled', 1, 3), 5)
+    })
+    expect(result.current.summary?.status).toBe('cancelled')
+    expect(result.current.stopped).toBe(false)
+    expect(es.readyState).not.toBe(FakeEventSource.CLOSED)
+
+    act(() => {
+      es.emit('segment', seg(2, 'queued'), 6) // the worker discards the cancelled take
+    })
+    expect(result.current.segments.map((s) => s.status)).toEqual(['done', 'queued', 'queued'])
+    expect(result.current.stopped).toBe(true)
+    expect(es.readyState).toBe(FakeEventSource.CLOSED)
+  })
+})
+
 describe('generationEventsReducer', () => {
   function withSnapshot(state: GenerationEventsState, seq: number, segs: SegmentEventPayload[]) {
     let s = generationEventsReducer(state, { kind: 'open' })

@@ -5,7 +5,8 @@
 //   - upserts segments by id, so a replayed snapshot never duplicates a row;
 //   - ignores events older than the newest seq it has applied;
 //   - once a snapshot is complete (it has seen `total` segments), drops segments the server no longer has;
-//   - stops the stream when the generation reaches a terminal status. `resume()` opens it again, e.g. after
+//   - stops the stream when the generation reaches a terminal status (for `cancelled`, once no segment is
+//     still generating). `resume()` opens it again, e.g. after
 //     an edit or a regenerate.
 
 import { useCallback, useEffect, useReducer, useState } from 'react'
@@ -105,7 +106,11 @@ function upsertSegment(
 
 function settle(state: GenerationEventsState): GenerationEventsState {
   const settled = !state.awaitingSnapshot && state.snapshot === null
-  return settled && isTerminal(state.summary?.status) ? { ...state, stopped: true } : state
+  // A cancel leaves the running segment `generating` until the worker finishes or discards it; keep listening
+  // for that last segment event (the server's stream follows the same rule).
+  const cancelPending =
+    state.summary?.status === 'cancelled' && state.segments.some((s) => s.status === 'generating')
+  return settled && !cancelPending && isTerminal(state.summary?.status) ? { ...state, stopped: true } : state
 }
 
 function applyEvent(state: GenerationEventsState, ev: GenerationStreamEvent): GenerationEventsState {
