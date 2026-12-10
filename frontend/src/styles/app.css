@@ -168,7 +168,7 @@ code{font-family:var(--font-data);font-size:.92em}
 .picker-pop ul{list-style:none;margin:0;padding:0;max-height:380px;overflow:auto}
 .opt-group{font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--text-3);padding:12px 8px 4px}
 .opt{display:flex;align-items:center;gap:11px;padding:7px 6px 7px 8px;border-radius:var(--r2);cursor:pointer;transition:background var(--t-fast)}
-.opt:hover{background:var(--surface-3)}
+.opt:hover,.opt-active{background:var(--surface-3)}
 .opt-sel{background:var(--accent-soft)}
 .opt-sel .opt-name::after{content:"Selected";margin-left:8px;font-size:11px;font-weight:600;color:var(--accent)}
 .opt[aria-disabled="true"]{cursor:not-allowed;opacity:.7}
@@ -318,6 +318,8 @@ kbd{font-family:var(--font-data);font-size:11px;border:1px solid var(--border-st
 .eq i:nth-child(1){height:40%}.eq i:nth-child(2){height:90%;animation-delay:-.3s}.eq i:nth-child(3){height:60%;animation-delay:-.6s}.eq i:nth-child(4){height:75%;animation-delay:-.15s}
 @keyframes eq{50%{transform:scaleY(.4)}}
 .vgrid-cloned{grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}
+/* a hovered card is a stacking context (transform), so lift the card whose ⋯ menu is open over its neighbours */
+.vcard-menu-open{z-index:10}
 .vcard-cloned{align-items:flex-start;padding:16px;min-height:96px;gap:14px}
 .vc-side{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 .vc-note{margin:8px 0 0;font-size:var(--fs-s);color:var(--text-2);display:flex;gap:6px;align-items:flex-start}

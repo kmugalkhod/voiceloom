@@ -375,3 +375,28 @@ streams once step 1 is in.
   layer III) so it really is the 192 kbps the export menu says. At the engines' 24 kHz an MP3 is MPEG-2, which caps
   at 160 kbps. The WAV, timings and SRT stay at 24 kHz. `tests/test_export.py` checks the bitrate, the sample rate
   and that the MP3 duration matches the WAV within 50 ms, all with ffprobe.
+- 2026-12-10 — T-10 (dev-1): the Voices page builds the stock licence line from the stock voices' `licence` field in
+  `GET /api/voices` plus a display name per engine (`kokoro` → "Kokoro-82M"; the API has no model display name).
+  Cloned voices carry `licence: null`, so the clone dialog's line (Qwen3-TTS 1.7B Base, Apache-2.0; Whisper
+  large-v3-turbo, MIT) is the mockup's copy as a constant in `VoicesPage.tsx`. The page polls `GET /api/voices`
+  every 2 s only while a cloned voice is `preparing`. The loading state (no mockup frame) uses the existing `.skel`
+  shimmer inside `.vcard` tiles; a failed first load shows the `.notice-err` banner with "Try again".
+- 2026-12-10 — T-10 QA fix (dev-1): a hovered `.vcard` has a transform, so each card is its own stacking context
+  and the open ⋯ menu was painted under the next card, which took the clicks. The card whose menu is open gets
+  `vcard-menu-open` (`z-index:10`). Vitest now processes `app.css` (`test.css.include` in vite.config.ts) so a test
+  can read the stylesheet with `?raw` and check that rule.
+- 2026-12-10 — T-20 (dev-1): Generate is also disabled while the worker is offline (the task's criterion); the
+  mockup has no reason copy for it, so the line reads "The worker isn’t running. Generate is back when it is." The
+  reasons are checked in this order: empty script, over the limit, no ready voice, worker offline. The voice picker's
+  keyboard highlight reuses the option hover colour (`.opt:hover,.opt-active` in app.css), and its preview buttons
+  reuse T-9's `usePreview`/`PreviewButton` (now exported from VoiceCard, with a `small` size). The NarrationPlayer
+  renders at the end of the page content (the mockup draws it just outside `main.content`) and only once the
+  narration is `done`. Edits, regenerates, inserts and deletes call `resume()` on the event stream instead of
+  patching rows locally. Cancel shows the cancelled state as soon as `POST /cancel` succeeds.
+- 2026-12-10 — History page (T-24, dev-2): the row download is `ExportMenu` with `variant="icon"` (the designed
+  icon button, menu items without sub lines, disabled unless the narration is `done`). Play is enabled for `done`
+  and `partial` rows. It fetches the generation and plays it in `NarrationPlayer` (autoPlay from sentence 1)
+  below the table. `Generation.voice_deleted` is added to `api/types.ts` for the "(deleted)" voice. The 20 px orb
+  uses `historyOrbStyle` in `HistoryTable.tsx`, the same hash as T-9's `orbStyle` (VoiceCard, not on integration
+  yet). Fold both into one helper once T-9 merges. The page states follow the search the data was loaded for, so
+  clearing a search does not flash the empty-library state.

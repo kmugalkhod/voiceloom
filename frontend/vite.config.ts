@@ -19,6 +19,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: false,
     setupFiles: ['./src/test/setup.ts'],
+    // Let tests read app.css as text (`?raw`) to check rules jsdom can't lay out.
+    css: { include: [/app\.css/] },
     include: ['src/**/*.test.{ts,tsx}'],
   },
 })

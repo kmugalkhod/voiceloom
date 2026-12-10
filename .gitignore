@@ -18,3 +18,4 @@ frontend/dist/
 data/
 *.wav
 !tests/fixtures/**/*.wav
+*.tsbuildinfo
