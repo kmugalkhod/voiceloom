@@ -1,6 +1,6 @@
 # Plan: Voiceloom v1 — local voice studio
 
-From: spec.md (8465d2b) · Status: accepted · Accepted by: Kunal Mugalkhod
+From: spec.md (8465d2b) · Status: implemented · Accepted by: Kunal Mugalkhod
 Architecture: sdlc/ARCHITECTURE.md (approved, ADR-0001…0007). Built within it: no component, store or queue beyond it.
 
 <!-- Status: draft -> accepted (engineer; tech lead for higher-risk) -> implemented.
@@ -430,3 +430,18 @@ streams once step 1 is in.
   are not cached, `loading` otherwise; the factory call moved inside the try, so a factory error resets the state
   to `idle`. Tests: `test_manager_reports_downloading_when_the_model_is_not_cached` and neighbours in
   `tests/test_worker.py`.
+- 2026-12-10 — Files not in the list above: `voiceloom/store/schema.py` (DDL split out of `sqlite.py`),
+  `.dockerignore`, `PRODUCT.md`, `tests/test_qa_s1_shell.py`, `tests/test_qa_s2_voices.py`,
+  `tests/test_qa_s3_reference_window.py` (QA regression checks per story), `tests/test_seed.py`,
+  `frontend/src/api/useGenerationEvents.ts` (+ test; the SSE hook the Studio uses). Some AC tests sit in other
+  files than "Tests that prove it" names: worker and recovery ACs in `test_worker.py`, export ACs in
+  `test_export.py` and `test_api_exports.py`, SSE in `test_events_sse.py`, security/host/origin in
+  `test_security.py`, and the QA-story checks in `test_qa_s*.py`.
+- 2026-12-10 — Review fixes (beyond MCP and worker state above): a failed `preview_voice` job makes
+  `GET /api/voices/{id}/preview` answer 409 `preview_failed` (retried after 5 min) instead of re-enqueueing per
+  poll, and VoiceCard shows the reason; cancel and resume treat a `generating` segment with no queued or running
+  job as `queued` (new `JobQueue.has_active_for_segment`); the Vite origins are trusted only with
+  `VOICELOOM_DEV_ORIGINS` (set by the devserver); uvicorn runs without an access log; a cancelled SSE stream
+  closes only once no segment is generating; `segments_hash` includes the title and voice name; `start.sh` no
+  longer wraps the worker in `nice`; `scripts/seed.py` refuses an unmarked non-empty data folder without
+  `--force` (marker `.voiceloom-dev`, written by the devserver and seed.py).

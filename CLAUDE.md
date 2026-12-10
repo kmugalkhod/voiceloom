@@ -7,6 +7,7 @@
 - Build: `npm --prefix frontend run build` (static files served by the FastAPI backend)
 - Test: `.venv/bin/pytest -q && npm --prefix frontend run test`
 - Lint: `.venv/bin/ruff check . && npm --prefix frontend run lint`
+- Real-engine tests: `.venv/bin/pytest -m engine` (manual)
 
 ## Verifying your work
 - Run `python .sdlc/bin/sdlc.py verify` (setup → build → test → lint) before reporting any task complete, and paste the output.
@@ -23,8 +24,8 @@
 ## Architecture
 - `sdlc/ARCHITECTURE.md` (approved) + `sdlc/adr/`: API never loads models; worker runs one job at a time via mlx-audio (Kokoro stock, Qwen3-TTS cloning, Whisper ASR).
 <!-- Top-level folders and what lives where. Generated code you must never edit. -->
-- `voiceloom/api/` REST API + UI static serving (never imports model libraries); `voiceloom/worker/` job runner; `voiceloom/engines/` TTS/ASR adapters (MLX + fake); `voiceloom/store/`, `voiceloom/queue/` SQLite metadata, blobs, jobs; `voiceloom/text/`, `voiceloom/audio/` segmenting, upload normalising, export; `voiceloom/mcp/` stdio MCP server over REST; `voiceloom/devserver.py` API + worker for dev/QA.
-- `frontend/` React + Vite UI (`frontend/dist/` is build output, never edit); `tests/` pytest (fake engine); `start.sh` macOS launcher; `Dockerfile` + `docs/gpu-hosting.md` optional GPU hosting; `sdlc/` change artifacts, ARCHITECTURE.md, ADRs.
+- `voiceloom/api/` REST API + UI static serving (never imports model libraries); `voiceloom/worker/` job runner; `voiceloom/engines/` TTS/ASR adapters (MLX + fake); `voiceloom/store/`, `voiceloom/queue/` SQLite metadata, blobs, jobs; `voiceloom/text/`, `voiceloom/audio/` segmenting, upload normalising, export; `voiceloom/services/` use cases (voices, generations, segments, exports) shared by the API routes; `voiceloom/mcp/` stdio MCP server over REST; `voiceloom/devserver.py` API + worker for dev/QA.
+- `frontend/` React + Vite UI (`frontend/dist/` is build output, never edit); `tests/` pytest (fake engine); `scripts/` dev tools (`seed.py` demo data for a dev data folder); `start.sh` macOS launcher; `Dockerfile` + `docs/gpu-hosting.md` optional GPU hosting; `sdlc/` change artifacts, ARCHITECTURE.md, ADRs.
 
 ## How work flows here (AI-native SDLC)
 - Every change lives in `sdlc/changes/<date>-<slug>/`: intent.md -> spec.md -> plan.md -> code + tests -> review.md.

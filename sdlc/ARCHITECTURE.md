@@ -69,7 +69,7 @@ process that calls the REST API.
 | Engine Manager | Keeps at most one model loaded (TTS or ASR). Switching unloads the current model first. Unloading calls `del` and `gc.collect()`, then `mx.clear_cache()`. Reports `loading`, `downloading` and `generating` state to the heartbeat. | `voiceloom.engines` registry; adapters implement the `TTSEngine` protocol | in-memory model only | Kokoro, Qwen3-TTS and Whisper adapters, Hugging Face Hub (first use) |
 | Kokoro stock engine | Stock voices: about 28 English voices (American and British), 24 kHz, speed control. See ADR-0001. | `mlx-audio==0.6.10`, model `mlx-community/Kokoro-82M-bf16`; G2P `misaki` + spaCy `en_core_web_sm` (pinned wheel) | none | Engine Manager |
 | Qwen3-TTS clone engine | Zero-shot cloning from a reference clip plus its transcript, 24 kHz. See ADR-0001. | `mlx-audio==0.6.10`, model `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` (0.6B Base as a config fallback) | none | Engine Manager |
-| Whisper ASR transcriber | Transcribes a cloning sample with segment timestamps when the user gives no transcript. Loaded only for `prepare_voice`. See ADR-0002. | `mlx-audio==0.6.10` STT, model `mlx-community/whisper-large-v3-turbo-asr-fp16` | none | Engine Manager |
+| Whisper ASR transcriber | Transcribes every cloning sample with segment timestamps (the reference text comes from it, typed transcript or not; T-29). Loaded only for `prepare_voice`. See ADR-0002. | `mlx-audio==0.6.10` STT, model `mlx-community/whisper-large-v3-turbo-asr-fp16` | none | Engine Manager |
 | MCP Server (`voiceloom.mcp`) | Exposes the six FR-18 tools over stdio as a thin client of the REST API. Waits on SSE (with a polling fallback) for `wait=true`. Never loads a model. See ADR-0007. | `mcp` 2.x Python SDK (FastMCP), `httpx`; console script `voiceloom-mcp` | none | REST API, SSE Event Stream |
 | SQLite (metadata, jobs, events) | The system of record. WAL mode, `busy_timeout`, foreign keys on. | stdlib `sqlite3` (SQLite ≥ 3.35 for `RETURNING`; macOS Python ships 3.49) | all tables below | REST API, Job Runner |
 | Audio blob folder | All audio, addressed by server-generated keys. Written to a temp name, then renamed into place. | `LocalBlobStore` under `$VOICELOOM_DATA/blobs` | samples, reference clips, segment takes, previews, exports | REST API, Export Builder, Job Runner |
@@ -110,8 +110,8 @@ data folder.
 | `segments` | id, generation_id, idx (REAL rank), text, status, error, audio_blob, duration_s, take, ✚ rev, updated_at | API (create, edit, insert, delete); worker (status, audio, duration) | `rev` goes up on each edit or regenerate. A job carries the `rev` it was made for, and the worker writes its result only if `rev` still matches. This means a stale take never overwrites a newer edit. |
 | `jobs` | id, kind, payload_json, status (`queued`/`running`/`done`/`failed`/`cancelled`), attempts, priority, ✚ engine, generation_id, segment_id, created_at, started_at, finished_at, error, ✚ worker_id | API (enqueue, cancel); worker (claim, finish) | See ADR-0004. |
 | ✚ `events` | seq (INTEGER PRIMARY KEY AUTOINCREMENT), generation_id, type (`segment`/`generation`), payload_json, created_at | API and worker, in the same transaction as the state change they describe | `seq` is the SSE `id:`. See ADR-0005. |
-| ✚ `worker_status` | single row: worker_id, pid, last_seen, state (`idle`/`downloading`/`loading`/`generating`), loaded_engine, current_job_id | worker | Read by `/api/health` (alive if seen within 15 s). |
-| `exports` | generation_id, format, blob, built_at, segments_hash | API (Export Builder) | `segments_hash` = sha256 over (segment id, take, idx) in order, pause_ms and sample rate. A mismatch rebuilds the export. |
+| ✚ `worker_status` | single row: worker_id, pid, last_seen, state (`idle`/`downloading`/`loading`/`generating`), loaded_engine, current_job_id, ✚ rss_mb (worker RSS at the heartbeat) | worker | Read by `/api/health` (alive if seen within 15 s). `downloading` is reported while an engine whose pinned weights are not in the Hugging Face cache loads (optional `is_cached()` on the adapter). |
+| `exports` | generation_id, format, blob, built_at, segments_hash | API (Export Builder) | `segments_hash` = sha256 over (segment id, take, idx) in order, pause_ms, sample rate, `EXPORT_FORMAT_VERSION` (bumped whenever an encoder changes; 2 = 192 kbps MP3 at 44.1 kHz) and the generation title and voice name the timings JSON carries. A mismatch rebuilds the export. |
 
 **Indexes.**
 - `jobs(status, priority, created_at)`
@@ -200,10 +200,12 @@ Segment audio is 16-bit PCM mono at the engine rate (24 kHz for both engines).
 
    It stores `sample.wav`, inserts the voice as `preparing`, enqueues `prepare_voice` (priority 10) and returns 202.
 3. The worker runs `prepare_voice`:
-   - If there is no transcript, it loads Whisper (unloading any TTS model first), transcribes with segment
-     timestamps and unloads Whisper.
-   - It picks the best reference window of about `VOICELOOM_CLONE_REF_S` (default 15 s) on segment boundaries,
-     preferring a high speech ratio and steady loudness.
+   - It always loads Whisper (unloading any TTS model first), transcribes with segment timestamps and unloads
+     Whisper, even when the user typed a transcript (T-29): the reference text must be the words spoken inside
+     the window. A typed transcript is kept only as the voice's `transcript` metadata.
+   - It picks the best reference window of about `VOICELOOM_CLONE_REF_S` (default 15 s, at most +1 s) on segment
+     boundaries, preferring a high speech ratio and steady loudness; `ref_text` comes from the Whisper segments
+     inside the window.
    - It writes `ref.wav` and `ref.json` (`ref_text`, language) and sets the voice to `ready`, or to `failed`
      with a reason.
 
@@ -219,8 +221,9 @@ Segment audio is 16-bit PCM mono at the engine rate (24 kHz for both engines).
 2. Otherwise the API takes the per-generation lock in a thread-pool worker. It joins the segment WAVs with
    `pause_ms` silence and a 5 ms fade at each joint, then writes WAV, timings JSON and SRT. Segment start and
    end measure that segment's own audio. It encodes MP3 with
-   `ffmpeg -nostdin -i narration.wav -codec:a libmp3lame -b:a 192k`, records the `exports` rows and streams the
-   file.
+   `ffmpeg -nostdin -protocol_whitelist file -i narration.wav -codec:a libmp3lame -ar 44100 -b:a 192k` (T-36:
+   192 kbps needs MPEG-1, so 44.1 kHz; at the engines' 24 kHz MPEG-2 caps at 160 kbps), records the `exports`
+   rows and streams the file. A failed encode logs ffmpeg's stderr and returns a plain 500 `export_failed`.
 3. The MCP `export_generation` and `generate_speech(wait=true)` call this endpoint, then return the absolute
    paths from `BlobStore.local_path(key)`.
 
@@ -310,6 +313,7 @@ Read by `pydantic-settings` (`voiceloom.config.Settings`). Every value can be se
 | `VOICELOOM_FFMPEG` / `VOICELOOM_FFPROBE` | `ffmpeg` / `ffprobe` on PATH | API |
 | `VOICELOOM_MIN_FREE_GB` | `2` | API health |
 | `VOICELOOM_LOG_LEVEL` | `INFO` | all |
+| `VOICELOOM_DEV_ORIGINS` | off (the devserver turns it on) | API: also trust the Vite dev server origins (`localhost:5173`) on state-changing requests |
 | `VOICELOOM_PYTHON` | `3.12` | start.sh |
 | `HF_HOME`, `HF_HUB_OFFLINE`, `HF_HUB_DISABLE_TELEMETRY` | HF defaults, unset, `1` | worker |
 
