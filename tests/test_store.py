@@ -211,3 +211,32 @@ def test_busy_writer_waits_instead_of_failing(settings):
     assert done.is_set() and b.get_generation(gen["id"])["status"] == "done"
     a.close()
     b.close()
+
+
+def test_insert_generation_plain_strings_store_null_pacing(store):
+    _, segs = make_gen(store, 2)
+    assert [(s["brk"], s["pause_after_ms"]) for s in segs] == [(None, None), (None, None)]
+
+
+def test_insert_generation_with_pieces(store):
+    _, segs = store.insert_generation(
+        text="Hi? Yes.", voice_id="af_heart", segments=[("Hi?", "question", 450), ("Yes.", "end", 0), "Plain."]
+    )
+    assert [(s["text"], s["brk"], s["pause_after_ms"]) for s in segs] == [
+        ("Hi?", "question", 450), ("Yes.", "end", 0), ("Plain.", None, None),
+    ]  # fmt: skip
+
+
+def test_insert_segment_takes_brk_and_pause(store):
+    gen, segs = make_gen(store, 1)
+    seg = store.insert_segment(gen["id"], "More.", after_id=segs[0]["id"], brk="sentence", pause_after_ms=350)
+    assert (seg["brk"], seg["pause_after_ms"]) == ("sentence", 350)
+    plain = store.insert_segment(gen["id"], "First.")
+    assert (plain["brk"], plain["pause_after_ms"]) == (None, None)
+
+
+def test_voice_seed_round_trips(store):
+    v = store.insert_voice(name="Me", kind="cloned", engine="fake", seed=123)
+    assert v["seed"] == 123
+    assert store.update_voice(v["id"], seed=7)["seed"] == 7
+    assert store.insert_voice(name="Stock", kind="stock", engine="fake")["seed"] is None
