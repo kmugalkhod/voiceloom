@@ -1,7 +1,9 @@
 """Qwen3-TTS (Base) voice cloning via mlx-audio: synthesise from ref.wav + ref_text (ADR-0001).
 
 The worker's prepare_voice handler picks the reference window and writes `ref.wav` and `ref.json` into the
-voice folder; synthesize() receives that folder. mlx is imported only inside load().
+voice folder; synthesize() receives that folder. mlx is imported only inside load() and synthesize().
+Every generate call gets the sampling settings, the voice's lang_code, and (when given) a seeded mx.random
+(ADR-0008).
 """
 
 from __future__ import annotations
@@ -20,6 +22,26 @@ from voiceloom.engines.kokoro import to_numpy
 
 MIN_REF_S = 3.0
 MAX_REF_S = 30.0
+
+# Voice language (ISO 639-1, region suffix ignored) -> Qwen3-TTS lang_code (FR-12). Anything else is "auto".
+LANG_CODES: dict[str, str] = {
+    "en": "english",
+    "zh": "chinese",
+    "ja": "japanese",
+    "ko": "korean",
+    "de": "german",
+    "fr": "french",
+    "ru": "russian",
+    "pt": "portuguese",
+    "es": "spanish",
+    "it": "italian",
+}
+
+
+def lang_code(language: str | None) -> str:
+    """`en-GB` -> "english"; unknown or missing -> "auto"."""
+    base = (language or "").strip().replace("_", "-").split("-")[0].lower()
+    return LANG_CODES.get(base, "auto")
 
 
 class Qwen3TTSEngine:
@@ -71,18 +93,33 @@ class Qwen3TTSEngine:
         return meta
 
     @staticmethod
-    def _reference(voice: str | Path) -> tuple[str, str]:
+    def _reference(voice: str | Path) -> tuple[str, str, str | None]:
+        """(ref.wav path, ref_text, language) from the voice folder."""
         folder = Path(voice)
         ref = folder / "ref.wav"
         meta = json.loads((folder / "ref.json").read_text(encoding="utf-8"))
         if not ref.is_file() or not meta.get("ref_text"):
             raise ValueError("The cloned voice has no reference clip; prepare it again.")
-        return str(ref), meta["ref_text"]
+        return str(ref), meta["ref_text"], meta.get("language")
 
-    def synthesize(self, text: str, voice: str | Path, *, speed: float = 1.0) -> SynthResult:
+    def sampling(self) -> dict[str, Any]:
+        """The sampling kwargs passed to every generate call (FR-10)."""
+        s = self.settings
+        return {
+            "temperature": s.qwen3_temperature,
+            "top_p": s.qwen3_top_p,
+            "top_k": s.qwen3_top_k,
+            "repetition_penalty": s.qwen3_repetition_penalty,
+        }
+
+    def synthesize(self, text: str, voice: str | Path, *, speed: float = 1.0, seed: int | None = None) -> SynthResult:
         if self._model is None:
             self.load()
-        ref_audio, ref_text = self._reference(voice)
+        ref_audio, ref_text, language = self._reference(voice)
+        if seed is not None:
+            import mlx.core as mx
+
+            mx.random.seed(int(seed))
         chunks = [
             to_numpy(r.audio)
             for r in self._model.generate(
@@ -90,8 +127,9 @@ class Qwen3TTSEngine:
                 ref_audio=ref_audio,
                 ref_text=ref_text,
                 speed=speed,
-                lang_code="auto",
+                lang_code=lang_code(language),
                 verbose=False,
+                **self.sampling(),
             )
         ]
         if not chunks:

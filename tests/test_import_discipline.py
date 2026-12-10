@@ -45,4 +45,4 @@ def test_engine_tests_are_deselected_by_default():
         check=False,
     )
     assert out.returncode == 5, out.stdout  # 5 = no tests selected: verify never runs the real engines
-    assert "3 deselected" in out.stdout
+    assert "4 deselected" in out.stdout  # test_real_engines.py (3) + test_qwen3_bf16.py (1)
