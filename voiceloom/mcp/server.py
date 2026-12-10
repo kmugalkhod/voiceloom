@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import time
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -17,6 +18,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from voiceloom.config import Settings
+from voiceloom.ids import is_valid_id
 
 TERMINAL = frozenset({"done", "partial", "failed", "cancelled"})
 EXPORT_FORMATS = ("wav", "mp3", "json", "srt")
@@ -32,6 +34,17 @@ def not_running_message(url: str) -> str:
         f"Voiceloom is not running at {url}. Start it with ./start.sh in the voiceloom folder "
         "(or set VOICELOOM_URL), then try again."
     )
+
+
+def check_id(value: Any, name: str = "id") -> str:
+    """Every id a tool puts in a URL or a file path must be a ULID: no `/`, `..`, `?` or `#` gets through."""
+    if not is_valid_id(value):
+        raise ToolError(f"{name} must be a Voiceloom id (26-character ULID), got {value!r}.")
+    return str(value)
+
+
+def _inside(path: Path, root: Path) -> bool:
+    return path.is_relative_to(root.resolve())
 
 
 def _export_key(generation_id: str, fmt: str) -> str:
@@ -133,6 +146,10 @@ class VoiceloomAPI:
 
     async def export_path(self, generation_id: str, fmt: str) -> str:
         """Build the export through the API, then return its absolute path on this machine."""
+        generation_id = check_id(generation_id, "generation id")
+        if fmt not in EXPORT_FORMATS:
+            raise ToolError(f"format must be one of {', '.join(EXPORT_FORMATS)}.")
+        data = self.settings.data.expanduser()
         try:
             async with self.client(timeout=600) as c:
                 resp = await c.get(f"/api/generations/{generation_id}/export/{fmt}")
@@ -140,14 +157,18 @@ class VoiceloomAPI:
             raise VoiceloomDown(not_running_message(self.url)) from exc
         if resp.status_code >= 400:
             raise ToolError(self._error_text(resp))
-        local = (self.settings.data / "blobs" / _export_key(generation_id, fmt)).expanduser()
+        local = (data / "blobs" / _export_key(generation_id, fmt)).resolve()
+        if not _inside(local, data / "blobs"):
+            raise ToolError("Refusing an export path outside VOICELOOM_DATA/blobs.")
         if local.is_file():
-            return str(local.resolve())
+            return str(local)
         # The API keeps its data elsewhere (another machine or VOICELOOM_DATA): save our own copy.
-        copy = (self.settings.data / "mcp-exports" / generation_id / f"narration.{fmt}").expanduser()
+        copy = (data / "mcp-exports" / generation_id / f"narration.{fmt}").resolve()
+        if not _inside(copy, data / "mcp-exports"):
+            raise ToolError("Refusing an export path outside VOICELOOM_DATA/mcp-exports.")
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_bytes(resp.content)
-        return str(copy.resolve())
+        return str(copy)
 
 
 def _summary(gen: dict[str, Any]) -> dict[str, Any]:
@@ -205,6 +226,7 @@ def build_server(
         if title:
             body["title"] = title
         gen = await api.request("POST", "/api/generations", json=body)
+        check_id(gen.get("id"), "generation id")
         result: dict[str, Any] = {"generation_id": gen["id"], "status": gen["status"], "voice": v["name"]}
         if not wait:
             return result
@@ -229,15 +251,16 @@ def build_server(
     @server.tool()
     async def get_generation(id: str) -> dict[str, Any]:
         """A generation's status and its segments (1-based index, text, status, duration, error)."""
-        return _summary(await api.request("GET", f"/api/generations/{id}"))
+        return _summary(await api.request("GET", f"/api/generations/{check_id(id)}"))
 
     @server.tool()
     async def regenerate_segment(generation_id: str, index: int, text: str | None = None) -> dict[str, Any]:
         """Regenerate one segment (1-based index). With text, the segment's text is replaced first."""
+        generation_id = check_id(generation_id, "generation_id")
         gen = _summary(await api.request("GET", f"/api/generations/{generation_id}"))
         if not 1 <= index <= len(gen["segments"]):
             raise ToolError(f"index must be between 1 and {len(gen['segments'])}.")
-        seg_id = gen["segments"][index - 1]["segment_id"]
+        seg_id = check_id(gen["segments"][index - 1]["segment_id"], "segment id")
         base = f"/api/generations/{generation_id}/segments/{seg_id}"
         if text is not None:
             seg = await api.request("PATCH", base, json={"text": text})
@@ -254,6 +277,7 @@ def build_server(
     @server.tool()
     async def export_generation(id: str, format: str = "wav") -> dict[str, Any]:
         """Export a finished generation as wav, mp3, json (timings) or srt; returns the absolute file path."""
+        id = check_id(id)
         fmt = format.lower().lstrip(".")
         if fmt not in EXPORT_FORMATS:
             raise ToolError(f"format must be one of {', '.join(EXPORT_FORMATS)}.")
@@ -280,4 +304,4 @@ def main() -> None:
     build_server().run("stdio")
 
 
-__all__ = ["VoiceloomAPI", "build_server", "main", "not_running_message"]
+__all__ = ["VoiceloomAPI", "build_server", "check_id", "main", "not_running_message"]

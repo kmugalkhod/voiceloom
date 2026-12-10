@@ -283,7 +283,8 @@ def test_get_generation_regenerate_and_history(mcp_settings):
 def test_api_errors_are_mapped(mcp_settings, tmp_path):
     api = FakeAPI(tmp_path, final_status="partial")
     server = server_for(api, mcp_settings)
-    missing = call(server, "get_generation", {"id": "01JNOPE0000000000000000000"})
+    # a well-formed ULID the API does not know ("01JNOPE…" was not a ULID: O is outside Crockford base32)
+    missing = call(server, "get_generation", {"id": "01JNXPE0000000000000000000"})
     assert missing.is_error and "Generation not found. (not_found)" in missing.content[0].text
     gid = payload(call(server, "generate_speech", {"text": "A. B.", "voice": "Heart"}))["generation_id"]
     not_ready = call(server, "export_generation", {"id": gid, "format": "mp3"})
@@ -296,6 +297,61 @@ def test_api_errors_are_mapped(mcp_settings, tmp_path):
     )
     badfmt = call(server, "export_generation", {"id": gid, "format": "flac"})
     assert badfmt.is_error
+
+
+BAD_IDS = [
+    "../../../../tmp/pwned",
+    "01JGEN00000000000000000000/../../x",
+    "01JGEN0000000000000000000?",
+    "01JGEN00000000000000000000?format=x",
+    "a/b",
+    "..",
+]
+
+
+@pytest.mark.parametrize("bad", BAD_IDS)
+def test_tools_reject_ids_that_are_not_ulids(mcp_settings, tmp_path, bad):
+    api = FakeAPI(tmp_path, write_local=False)
+    server = server_for(api, mcp_settings)
+    for tool, args in (
+        ("get_generation", {"id": bad}),
+        ("export_generation", {"id": bad, "format": "wav"}),
+        ("regenerate_segment", {"generation_id": bad, "index": 1}),
+    ):
+        result = call(server, tool, args)
+        assert result.is_error and "must be a Voiceloom id" in result.content[0].text, (tool, bad)
+    assert api.calls == []  # nothing reached the API
+    assert not (mcp_settings.data / "mcp-exports").exists()
+    assert not list(tmp_path.parent.glob("**/pwned"))
+
+
+def test_export_path_refuses_a_crafted_generation_id_from_the_api(mcp_settings, tmp_path):
+    """Even if a (compromised) API hands back a path-like generation id, nothing is written."""
+
+    def evil(request):
+        if request.url.path == "/api/voices":
+            return httpx.Response(200, json=VOICES)
+        return httpx.Response(201, json={"id": "../../evil", "status": "queued"})
+
+    server = build_server(mcp_settings, transport=httpx.MockTransport(evil))
+    result = call(server, "generate_speech", {"text": "Hi.", "voice": "Heart", "wait": False})
+    assert result.is_error and "must be a Voiceloom id" in result.content[0].text
+    assert not (tmp_path / "evil").exists()
+
+
+def test_export_path_stays_inside_the_data_folder(mcp_settings, tmp_path):
+    import anyio as _anyio
+
+    from voiceloom.mcp.server import VoiceloomAPI
+
+    api = VoiceloomAPI(mcp_settings, transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b"x")))
+    for bad in ("../../escape", "01JGEN00000000000000000000/../.."):
+        with pytest.raises(Exception, match="must be a Voiceloom id"):
+            _anyio.run(api.export_path, bad, "wav")
+    with pytest.raises(Exception, match="format must be one of"):
+        _anyio.run(api.export_path, "01JGEN00000000000000000000", "../../x")
+    good = _anyio.run(api.export_path, "01JGEN00000000000000000000", "wav")
+    assert Path(good).is_relative_to((mcp_settings.data / "mcp-exports").resolve())
 
 
 def test_api_down_message(mcp_settings):

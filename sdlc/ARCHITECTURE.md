@@ -91,6 +91,10 @@ therefore runs the whole stack on Python 3.12.
 **Location.** `VOICELOOM_DATA`, default `~/Library/Application Support/Voiceloom`:
 - `voiceloom.db`: SQLite in WAL mode
 - `blobs/`: all audio
+- `mcp-exports/`: copies the MCP server saves when the API's data folder is not on this machine (its
+  `VOICELOOM_DATA/blobs/exports/<id>/` file is missing): `mcp-exports/<generation_id>/narration.<fmt>`. The MCP
+  tools accept only ULID ids and check that every path they return or write resolves inside `blobs/` or
+  `mcp-exports/`.
 - `run/`: PID files
 - `logs/`
 

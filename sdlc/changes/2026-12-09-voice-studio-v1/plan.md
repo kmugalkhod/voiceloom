@@ -418,3 +418,9 @@ streams once step 1 is in.
   `data-theme` on `<html>` (light if saved, dark otherwise). It mirrors `theme.ts`, and `main.tsx` still applies the
   theme as a fallback. Tests in `theme.test.tsx` check that the script comes before any stylesheet and gives the
   same result as `storedTheme()`.
+- 2026-12-10 — Review fix (MCP, security): `export_path` falls back to `VOICELOOM_DATA/mcp-exports/<generation_id>/
+  narration.<fmt>` when the API's blob is not on this machine. This folder was not in the plan; it is now in
+  ARCHITECTURE.md's Data section. Every MCP tool rejects an id that is not a ULID (`voiceloom.ids.is_valid_id`),
+  including ids the API hands back, and `export_path` checks that both paths resolve inside `data/blobs` and
+  `data/mcp-exports`. The existing `test_api_errors_are_mapped` used `01JNOPE…` for an unknown id, which is not a
+  ULID (O is outside Crockford base32); it now uses a well-formed unknown ULID so it still exercises the API's 404.
