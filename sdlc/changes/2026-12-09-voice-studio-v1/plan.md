@@ -424,3 +424,9 @@ streams once step 1 is in.
   including ids the API hands back, and `export_path` checks that both paths resolve inside `data/blobs` and
   `data/mcp-exports`. The existing `test_api_errors_are_mapped` used `01JNOPE…` for an unknown id, which is not a
   ULID (O is outside Crockford base32); it now uses a well-formed unknown ULID so it still exercises the API's 404.
+- 2026-12-10 — Review fix (worker state): engines get an optional `is_cached()` (Kokoro, Qwen3-TTS and Whisper
+  check their pinned snapshot with `huggingface_hub.snapshot_download(local_files_only=True)` via
+  `engines.base.hf_cached`). `EngineManager._switch` reports `downloading` while it loads an engine whose weights
+  are not cached, `loading` otherwise; the factory call moved inside the try, so a factory error resets the state
+  to `idle`. Tests: `test_manager_reports_downloading_when_the_model_is_not_cached` and neighbours in
+  `tests/test_worker.py`.

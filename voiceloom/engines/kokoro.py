@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 
 from voiceloom.config import Settings
-from voiceloom.engines.base import SynthResult, VoiceInfo
+from voiceloom.engines.base import SynthResult, VoiceInfo, hf_cached
 
 
 def to_numpy(audio: Any) -> np.ndarray:
@@ -36,6 +36,10 @@ class KokoroEngine:
         from mlx_audio.tts.utils import load  # heavy: imports mlx, misaki, spaCy
 
         self._model = load(self.settings.kokoro_model, revision=self.settings.kokoro_revision)
+
+    def is_cached(self) -> bool:
+        """Whether the pinned weights are already in the Hugging Face cache (the worker shows `downloading`)."""
+        return hf_cached(self.settings.kokoro_model, self.settings.kokoro_revision)
 
     def unload(self) -> None:
         self._model = None

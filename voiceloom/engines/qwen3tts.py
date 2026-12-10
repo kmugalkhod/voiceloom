@@ -15,7 +15,7 @@ import numpy as np
 import soundfile as sf
 
 from voiceloom.config import Settings
-from voiceloom.engines.base import SynthResult, VoiceInfo
+from voiceloom.engines.base import SynthResult, VoiceInfo, hf_cached
 from voiceloom.engines.kokoro import to_numpy
 
 MIN_REF_S = 3.0
@@ -38,6 +38,10 @@ class Qwen3TTSEngine:
         from mlx_audio.tts.utils import load
 
         self._model = load(self.settings.qwen3_model, revision=self.settings.qwen3_revision)
+
+    def is_cached(self) -> bool:
+        """Whether the pinned weights are already in the Hugging Face cache (the worker shows `downloading`)."""
+        return hf_cached(self.settings.qwen3_model, self.settings.qwen3_revision)
 
     def unload(self) -> None:
         self._model = None

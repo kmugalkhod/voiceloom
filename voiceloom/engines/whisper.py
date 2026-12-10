@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from voiceloom.config import Settings
-from voiceloom.engines.base import TranscriptResult, TranscriptSegment
+from voiceloom.engines.base import TranscriptResult, TranscriptSegment, hf_cached
 
 
 class WhisperTranscriber:
@@ -23,6 +23,10 @@ class WhisperTranscriber:
         from mlx_audio.stt.utils import load
 
         self._model = load(self.settings.asr_model, revision=self.settings.asr_revision)
+
+    def is_cached(self) -> bool:
+        """Whether the pinned weights are already in the Hugging Face cache (the worker shows `downloading`)."""
+        return hf_cached(self.settings.asr_model, self.settings.asr_revision)
 
     def unload(self) -> None:
         self._model = None

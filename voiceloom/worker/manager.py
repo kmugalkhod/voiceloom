@@ -39,6 +39,18 @@ def clear_mlx_cache() -> None:
             return
 
 
+def _is_cached(model: Any) -> bool:
+    """An engine may expose `is_cached()` (are its pinned weights local?); without it, assume they are."""
+    check = getattr(model, "is_cached", None)
+    if not callable(check):
+        return True
+    try:
+        return bool(check())
+    except Exception:
+        log.warning("could not check the model cache", exc_info=True)
+        return True
+
+
 class EngineManager:
     def __init__(
         self,
@@ -99,10 +111,11 @@ class EngineManager:
                 self.touch()
                 return self._model
             self.unload()  # never two models in memory
-            self.set_state("loading")
-            log.info("loading %s engine %s", kind, name)
-            model = factory(name)
             try:
+                model = factory(name)
+                cached = _is_cached(model)
+                self.set_state("loading" if cached else "downloading")
+                log.info("%s %s engine %s", "loading" if cached else "downloading", kind, name)
                 model.load()
             except BaseException:
                 self.set_state("idle")

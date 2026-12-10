@@ -48,6 +48,26 @@ class TranscriptResult:
     language: str | None = None
 
 
+def hf_cached(repo_id: str, revision: str | None = None) -> bool:
+    """True when the pinned Hugging Face snapshot is already in the local cache (no network).
+
+    Engines may expose an optional `is_cached()` built on this; the worker reports `downloading` instead of
+    `loading` while it loads an engine whose weights are not cached yet. If the check itself cannot run, the
+    model is assumed cached (the state is cosmetic; load() still does the real work)."""
+    try:
+        from huggingface_hub import snapshot_download
+        from huggingface_hub.errors import LocalEntryNotFoundError
+    except ImportError:
+        return True
+    try:
+        snapshot_download(repo_id, revision=revision, local_files_only=True)
+    except LocalEntryNotFoundError:
+        return False
+    except Exception:
+        return True
+    return True
+
+
 @runtime_checkable
 class TTSEngine(Protocol):
     name: str

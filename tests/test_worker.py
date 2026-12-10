@@ -564,3 +564,71 @@ def test_resume_requeues_segment_stranded_generating(settings, store, blobs, que
     assert store.get_segment(segs[0]["id"])["status"] == "queued"
     make_worker(settings, store, blobs, queue).drain()
     assert [s["status"] for s in store.list_segments(gen["id"])] == ["done", "done"]
+
+
+# -- review fix: `downloading` while an uncached model loads ----------------------------------------------
+def _state_recorder(m):
+    seen = []
+    m.on_state = lambda: seen.append(m.state)
+    return seen
+
+
+def test_manager_reports_downloading_when_the_model_is_not_cached(settings):
+    class NotCached(FakeEngine):
+        def is_cached(self):
+            return False
+
+        def load(self):
+            states.append(m.state)
+            super().load()
+
+    states: list[str] = []
+    m = EngineManager(settings, engine_factory=lambda n: NotCached())
+    seen = _state_recorder(m)
+    m.tts("fake")
+    assert states == ["downloading"]
+    assert seen[0] == "downloading" and m.state == "idle"
+
+
+def test_manager_reports_loading_when_the_model_is_cached(settings):
+    class Cached(FakeEngine):
+        def is_cached(self):
+            return True
+
+        def load(self):
+            states.append(m.state)
+
+    states: list[str] = []
+    m = EngineManager(settings, engine_factory=lambda n: Cached())
+    m.tts("fake")
+    assert states == ["loading"]
+    plain = EngineManager(settings, engine_factory=Recorder())  # no is_cached(): assume cached
+    plain_seen = _state_recorder(plain)
+    plain.tts("fake")
+    assert plain_seen[0] == "loading"
+
+
+def test_manager_factory_error_resets_state_to_idle(settings):
+    def broken(name):
+        raise RuntimeError("bad engine config")
+
+    m = EngineManager(settings, engine_factory=broken)
+    with pytest.raises(RuntimeError, match="bad engine config"):
+        m.tts("fake")
+    assert m.state == "idle" and m.loaded_engine is None
+
+
+def test_hf_cached_is_false_for_an_uncached_snapshot(tmp_path, monkeypatch):
+    from voiceloom.engines.base import hf_cached
+
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    import huggingface_hub.constants as c
+
+    monkeypatch.setattr(c, "HF_HUB_CACHE", str(tmp_path / "hub"))
+    assert hf_cached("voiceloom/not-a-real-repo", "0" * 40) is False
+    rev = "a" * 40
+    snap = tmp_path / "hub" / "models--voiceloom--cached-repo" / "snapshots" / rev
+    snap.mkdir(parents=True)
+    (snap / "config.json").write_text("{}")
+    assert hf_cached("voiceloom/cached-repo", rev) is True
