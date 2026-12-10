@@ -150,3 +150,28 @@ def test_one_poller_for_many_clients_and_disconnect_unsubscribes(store):
         assert poller.loops_started == 1
 
     asyncio.run(main())
+
+
+def test_cancelled_stream_stays_open_until_no_segment_is_generating(store):
+    gen, segs = _gen(store, 2)
+    store.update_segment(segs[0]["id"], status="generating")
+    store.update_generation(gen["id"], status="cancelled")  # cancel while segment 1 is being generated
+
+    async def main():
+        poller = EventPoller(store, 0.01)
+        stream = event_stream(store, poller, gen["id"])
+
+        async def worker_discards():
+            await asyncio.sleep(0.15)
+            await asyncio.to_thread(store.update_segment, segs[0]["id"], status="queued")
+
+        task = asyncio.create_task(worker_discards())
+        got = await _collect(stream)  # must not end before the worker's segment event
+        await task
+        return got
+
+    got = asyncio.run(main())
+    assert got[0]["data"]["status"] == "cancelled"
+    last_seg = [e for e in got[3:] if e["event"] == "segment"]
+    assert last_seg, "the stream closed before the running segment settled"
+    assert (last_seg[-1]["data"]["segment_id"], last_seg[-1]["data"]["status"]) == (segs[0]["id"], "queued")

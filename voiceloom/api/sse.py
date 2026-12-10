@@ -165,6 +165,9 @@ async def event_stream(
 
         sent = max(seq, last_event_id)
         status = gen["status"]
+        # A cancel leaves the running segment generating until the worker finishes or discards it: keep the
+        # stream open for that last segment event, so the client doesn't stop on a stale `generating` row.
+        generating = {s["id"] for s in segs if s["status"] == "generating"}
         # Catch up from the table: events after the snapshot that the poller may already have passed.
         pending = await asyncio.to_thread(store.events_after, generation_id, sent)
         while True:
@@ -174,8 +177,14 @@ async def event_stream(
                 sent = ev["seq"]
                 if ev["type"] == "generation":
                     status = ev["payload"]["status"]
+                elif ev["type"] == "segment":
+                    if ev["payload"].get("status") == "generating":
+                        generating.add(ev["payload"]["segment_id"])
+                    else:
+                        generating.discard(ev["payload"].get("segment_id"))
                 yield _message(ev["type"], ev["seq"], ev["payload"])
-            if status in TERMINAL and sub.queue.empty():
+            settled = status != "cancelled" or not generating
+            if status in TERMINAL and settled and sub.queue.empty():
                 return
             pending = [await sub.queue.get()]
             while not sub.queue.empty():
