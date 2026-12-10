@@ -55,7 +55,8 @@ class KokoroEngine:
     def prepare_voice(self, sample: Path, transcript: str | None, out_dir: Path) -> dict[str, Any]:
         raise NotImplementedError("Kokoro has stock voices only; cloning uses qwen3tts.")
 
-    def synthesize(self, text: str, voice: str | Path, *, speed: float = 1.0) -> SynthResult:
+    def synthesize(self, text: str, voice: str | Path, *, speed: float = 1.0, seed: int | None = None) -> SynthResult:
+        del seed  # Kokoro is deterministic; the seed is accepted for the protocol and ignored
         if self._model is None:
             self.load()
         voice_id = str(voice)
@@ -63,9 +64,7 @@ class KokoroEngine:
             raise ValueError(f"Unknown Kokoro voice {voice_id!r}.")
         chunks = [
             to_numpy(r.audio)
-            for r in self._model.generate(
-                text=text, voice=voice_id, speed=speed, lang_code=voice_id[0], verbose=False
-            )
+            for r in self._model.generate(text=text, voice=voice_id, speed=speed, lang_code=voice_id[0], verbose=False)
         ]
         if not chunks:
             raise RuntimeError("Kokoro produced no audio.")
