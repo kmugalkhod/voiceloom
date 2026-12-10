@@ -156,17 +156,18 @@ def test_delete_during_prepare_leaves_no_blobs(client, settings, store, blobs, q
 def test_delete_during_engine_prepare_with_transcript_leaves_no_blobs(
     client, settings, store, blobs, queue, ten_s, monkeypatch
 ):
-    """Same race, later in the job: the user deletes while the engine prepares the voice (transcript given)."""
-    from voiceloom.engines.fake import FakeEngine
+    """Same race, later in the job: the user deletes after ref.wav is written, while the reference is checked
+    (transcript given). The check replaced the engine's prepare_voice, which no longer runs (no TTS load)."""
+    from voiceloom.worker import handlers
 
     v = _clone(client, ten_s, transcript="Hello there, this is my voice.")
-    original = FakeEngine.prepare_voice
+    original = handlers._check_reference
 
-    def prepare_then_user_deletes(self, *args, **kwargs):
+    def check_then_user_deletes(*args, **kwargs):
         assert client.delete(f"/api/voices/{v['id']}").status_code == 204
-        return original(self, *args, **kwargs)
+        return original(*args, **kwargs)
 
-    monkeypatch.setattr(FakeEngine, "prepare_voice", prepare_then_user_deletes)
+    monkeypatch.setattr(handlers, "_check_reference", check_then_user_deletes)
     _drain(settings, store, blobs, queue)
     assert _voice_blobs(blobs, v["id"]) == []
     row = store.get_voice(v["id"])
