@@ -93,3 +93,25 @@ def test_out_of_range_repick_on_legacy_voice_keeps_a_ready_voice(client, setting
     assert client.post(f"/api/voices/{vid}/prepare").status_code == 202
     run_worker(settings, store, blobs, queue)
     assert store.get_voice(vid)["status"] == "ready"
+
+
+def test_out_of_range_repick_on_a_failed_legacy_voice_stays_failed(client, settings, store, blobs, queue):
+    """T-17 only protects a voice that was ready: a failed voice with a bad index stays failed, with an error."""
+    vid = _fixture_voice(store, blobs, method=None, n=None, status="failed")["id"]
+    assert client.post(f"/api/voices/{vid}/reference", json={"start_sentence": 999}).status_code == 202
+    run_worker(settings, store, blobs, queue)
+    v = store.get_voice(vid)
+    assert v["status"] == "failed" and "999" in (v["error"] or "")
+
+
+def test_bad_repick_keeps_the_old_reference_bytes_and_then_checks_up_front(client, settings, store, blobs, queue):
+    vid = _fixture_voice(store, blobs, method=None, n=None)["id"]
+    before = (blobs.get(f"voices/{vid}/ref.wav"), blobs.get(f"voices/{vid}/ref.json"))
+    assert client.post(f"/api/voices/{vid}/reference", json={"start_sentence": 999}).status_code == 202
+    run_worker(settings, store, blobs, queue)
+    assert (blobs.get(f"voices/{vid}/ref.wav"), blobs.get(f"voices/{vid}/ref.json")) == before
+    assert store.get_voice(vid)["error"] is None
+    # transcript.json now exists, so the same bad index is refused before any job is queued
+    r = client.post(f"/api/voices/{vid}/reference", json={"start_sentence": 999})
+    assert r.status_code == 422
+    assert store.get_voice(vid)["status"] == "ready"
