@@ -165,6 +165,9 @@ export interface SegmentEventPayload {
   duration_s: number | null
   error: string | null
   text?: string
+  /** Script pacing (FR-16); null for legacy rows. Older servers omit them. */
+  brk?: BoundaryKind | null
+  pause_after_ms?: number | null
 }
 
 /** `generation` event payload. */

@@ -98,6 +98,9 @@ function upsertSegment(
     duration_s: p.duration_s ?? null,
     take: p.take,
     updated_at: prev?.updated_at,
+    // The boundary and pause are fixed at create: keep what the REST load gave when an event omits them.
+    brk: p.brk !== undefined ? p.brk : (prev?.brk ?? null),
+    pause_after_ms: p.pause_after_ms !== undefined ? p.pause_after_ms : (prev?.pause_after_ms ?? null),
   }
   const out = i >= 0 ? segments.map((s, j) => (j === i ? next : s)) : [...segments, next]
   if (!prev || prev.idx !== next.idx) out.sort((a, b) => a.idx - b.idx)

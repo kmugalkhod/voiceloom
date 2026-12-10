@@ -431,6 +431,40 @@ describe('StudioPage: a script-paced narration', () => {
     unmount()
   })
 
+  it('keeps the markers and per-row timecodes after the event stream replays its snapshot', async () => {
+    const done = paced()
+    done.status = 'done'
+    const durations = [2.0, 0.6, 0.9, 1.5]
+    done.segments = done.segments?.map((x, i) => ({ ...x, status: 'done' as const, duration_s: durations[i] }))
+    stubApi({ detail: () => json(done) })
+    const { container, unmount } = renderStudio(`/studio/${GEN}`)
+    expect(await screen.findByRole('list', { name: 'Parts' })).toBeInTheDocument()
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0))
+    const es = FakeEventSource.latest()
+    act(() => {
+      es.open()
+      es.emit('generation', { status: 'done', done_count: 4, failed_count: 0, total: 4 }, 7)
+      // the snapshot's segment events carry no brk / pause_after_ms (older server)
+      durations.forEach((d, i) =>
+        es.emit('segment', { segment_id: `S${i + 1}`, idx: i + 1, status: 'done', take: 1, duration_s: d, error: null }, 7),
+      )
+    })
+    expect(Array.from(container.querySelectorAll('.seg-pause')).map((m) => m.textContent)).toEqual([
+      '0.35 s',
+      '¶0.9 s',
+      '…0.8 s',
+    ])
+    // row 3 starts after 2.0 + 0.35 + 0.6 + 0.9 = 3.85 s; the player total is 5.0 s audio + 2.05 s pauses
+    const row3 = document.querySelector('[data-segment-id="S3"]') as HTMLElement
+    expect(within(row3).getByText('0:03.850')).toBeInTheDocument()
+    expect(screen.getByRole('slider', { name: 'Narration position' })).toHaveAttribute(
+      'aria-valuetext',
+      'Part 1 of 4, 0:00 of 0:07',
+    )
+    expect(document.querySelector('.tl-time')).toHaveTextContent('0:00.000 / 0:07.050')
+    unmount()
+  })
+
   it('a legacy narration keeps "Pause 300 ms", sentences and no markers', async () => {
     stubApi()
     const { container, unmount } = renderStudio(`/studio/${GEN}`)
