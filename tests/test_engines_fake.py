@@ -104,3 +104,35 @@ def test_fake_transcriber_returns_text_and_segments(tmp_path):
     assert len(r.segments) == 2
     assert r.segments[0].start_s == 0 and r.segments[-1].end_s == pytest.approx(4.0)
     assert all(s.text for s in r.segments)
+
+
+def test_fake_synthesize_records_seed():
+    eng = FakeEngine()
+    assert eng.last_seed is None and eng.seeds == []
+    eng.synthesize("Hello.", "fake_a", seed=7)
+    assert eng.last_seed == 7 and eng.seeds == [7]
+    eng.synthesize("Again.", "fake_a")
+    assert eng.last_seed is None and eng.seeds == [7, None]
+
+
+def test_fake_transcriber_words(tmp_path):
+    wav = tmp_path / "s.wav"
+    sf.write(wav, np.zeros(24000 * 4, dtype=np.float32), 24000)
+    plain = FakeTranscriber().transcribe(wav)
+    assert all(s.words == () for s in plain.segments)
+    r = FakeTranscriber().transcribe(wav, words=True)
+    flat = [w for s in r.segments for w in s.words]
+    assert all(s.words for s in r.segments)
+    for seg in r.segments:
+        assert [w.text for w in seg.words] == seg.text.split()
+        assert all(seg.start_s <= w.start_s < w.end_s <= seg.end_s for w in seg.words)
+    assert all(a.end_s <= b.start_s for a, b in zip(flat, flat[1:], strict=False))
+
+
+def test_kokoro_accepts_seed():
+    import inspect
+
+    from voiceloom.engines.kokoro import KokoroEngine
+
+    params = inspect.signature(KokoroEngine.synthesize).parameters
+    assert params["seed"].kind is inspect.Parameter.KEYWORD_ONLY and params["seed"].default is None

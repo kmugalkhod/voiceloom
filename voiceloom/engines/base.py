@@ -35,10 +35,20 @@ class VoiceInfo:
 
 
 @dataclass(frozen=True)
+class TranscriptWord:
+    """One recognised word with its timing (only when transcribe(..., words=True))."""
+
+    start_s: float
+    end_s: float
+    text: str
+
+
+@dataclass(frozen=True)
 class TranscriptSegment:
     start_s: float
     end_s: float
     text: str
+    words: tuple[TranscriptWord, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,7 +104,9 @@ class TTSEngine(Protocol):
         """Build clone artifacts (reference window and text) in out_dir; return metadata."""
         ...
 
-    def synthesize(self, text: str, voice: str | Path, *, speed: float = 1.0) -> SynthResult: ...
+    def synthesize(self, text: str, voice: str | Path, *, speed: float = 1.0, seed: int | None = None) -> SynthResult:
+        """Synthesize `text`. `seed`, when given, makes sampling engines reproducible; others ignore it."""
+        ...
 
 
 @runtime_checkable
@@ -108,4 +120,6 @@ class Transcriber(Protocol):
     @property
     def loaded(self) -> bool: ...
 
-    def transcribe(self, audio: Path, language: str | None = None) -> TranscriptResult: ...
+    def transcribe(self, audio: Path, language: str | None = None, *, words: bool = False) -> TranscriptResult:
+        """Transcribe `audio`. With words=True, each segment also carries its word timings."""
+        ...

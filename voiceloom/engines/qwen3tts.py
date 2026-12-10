@@ -37,11 +37,11 @@ class Qwen3TTSEngine:
             return
         from mlx_audio.tts.utils import load
 
-        self._model = load(self.settings.qwen3_model, revision=self.settings.qwen3_revision)
+        self._model = load(self.settings.qwen3_model, revision=self.settings.resolved_qwen3_revision)
 
     def is_cached(self) -> bool:
         """Whether the pinned weights are already in the Hugging Face cache (the worker shows `downloading`)."""
-        return hf_cached(self.settings.qwen3_model, self.settings.qwen3_revision)
+        return hf_cached(self.settings.qwen3_model, self.settings.resolved_qwen3_revision)
 
     def unload(self) -> None:
         self._model = None
@@ -58,9 +58,7 @@ class Qwen3TTSEngine:
         """Check the reference clip the handler chose; Qwen3 needs nothing else precomputed."""
         info = sf.info(str(sample))
         if not MIN_REF_S <= info.duration <= MAX_REF_S * 3:
-            raise ValueError(
-                f"The reference clip is {info.duration:.1f} s; it must be {MIN_REF_S:g}-{MAX_REF_S:g} s."
-            )
+            raise ValueError(f"The reference clip is {info.duration:.1f} s; it must be {MIN_REF_S:g}-{MAX_REF_S:g} s.")
         if not (transcript or "").strip():
             raise ValueError("Qwen3-TTS needs the words spoken in the reference clip.")
         meta = {

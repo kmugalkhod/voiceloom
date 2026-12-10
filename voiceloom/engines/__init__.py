@@ -5,8 +5,17 @@ from voiceloom.engines.base import (
     Transcriber,
     TranscriptResult,
     TranscriptSegment,
+    TranscriptWord,
     TTSEngine,
     VoiceInfo,
 )
 
-__all__ = ["SynthResult", "TTSEngine", "Transcriber", "TranscriptResult", "TranscriptSegment", "VoiceInfo"]
+__all__ = [
+    "SynthResult",
+    "TTSEngine",
+    "Transcriber",
+    "TranscriptResult",
+    "TranscriptSegment",
+    "TranscriptWord",
+    "VoiceInfo",
+]

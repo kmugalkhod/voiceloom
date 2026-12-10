@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from voiceloom.engines.base import SynthResult, TranscriptResult, TranscriptSegment, VoiceInfo
+from voiceloom.engines.base import SynthResult, TranscriptResult, TranscriptSegment, TranscriptWord, VoiceInfo
 
 FAKE_VOICES: tuple[VoiceInfo, ...] = (
     VoiceInfo(id="fake_a", name="Fake A", engine="fake", language="en-us", licence="CC0", tags=("a",)),
@@ -54,6 +54,8 @@ class FakeEngine:
         self.fail_on_index = fail_on_index
         self.delay_s = delay_s
         self.calls = 0
+        self.last_seed: int | None = None
+        self.seeds: list[int | None] = []
         self.load_count = 0
         self.unload_count = 0
         self._loaded = False
@@ -83,9 +85,11 @@ class FakeEngine:
     def duration_for(self, text: str, speed: float = 1.0) -> float:
         return max(0.25, len(text.strip()) / self.chars_per_s) / max(speed, 0.1)
 
-    def synthesize(self, text: str, voice: str | Path, *, speed: float = 1.0) -> SynthResult:
+    def synthesize(self, text: str, voice: str | Path, *, speed: float = 1.0, seed: int | None = None) -> SynthResult:
         index = self.calls
         self.calls += 1
+        self.last_seed = seed
+        self.seeds.append(seed)
         if self.delay_s:
             time.sleep(self.delay_s)
         if self.fail_on_index is not None and index == self.fail_on_index:
@@ -98,6 +102,18 @@ class FakeEngine:
         t = np.arange(n, dtype=np.float64) / self.sample_rate
         audio = 0.3 * np.sin(2 * np.pi * freq * t) + 0.02 * rng.standard_normal(n)
         return SynthResult(audio=audio.astype(np.float32), sample_rate=self.sample_rate)
+
+
+def _fake_words(sentence: str, start: float, end: float) -> tuple[TranscriptWord, ...]:
+    """Spread the sentence's words evenly over [start, end], each followed by a short gap."""
+    tokens = sentence.split()
+    if not tokens:
+        return ()
+    slot = (end - start) / len(tokens)
+    return tuple(
+        TranscriptWord(start_s=round(start + i * slot, 3), end_s=round(start + (i + 0.8) * slot, 3), text=tok)
+        for i, tok in enumerate(tokens)
+    )
 
 
 class FakeTranscriber:
@@ -119,7 +135,7 @@ class FakeTranscriber:
     def loaded(self) -> bool:
         return self._loaded
 
-    def transcribe(self, audio: Path, language: str | None = None) -> TranscriptResult:
+    def transcribe(self, audio: Path, language: str | None = None, *, words: bool = False) -> TranscriptResult:
         try:
             import soundfile as sf
 
@@ -129,7 +145,12 @@ class FakeTranscriber:
         sentences = [s.strip() + "." for s in self.text.split(".") if s.strip()]
         step = duration / max(len(sentences), 1)
         segments = [
-            TranscriptSegment(start_s=round(i * step, 3), end_s=round((i + 1) * step, 3), text=s)
+            TranscriptSegment(
+                start_s=round(i * step, 3),
+                end_s=round((i + 1) * step, 3),
+                text=s,
+                words=_fake_words(s, i * step, (i + 1) * step) if words else (),
+            )
             for i, s in enumerate(sentences)
         ]
         return TranscriptResult(text=self.text, segments=segments, language=language or "en")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -10,6 +11,16 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+log = logging.getLogger(__name__)
+
+QWEN3_BF16 = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16"
+QWEN3_8BIT = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
+# The pinned revision for each known Qwen3 repo (FR-9). An empty VOICELOOM_QWEN3_REVISION means "use this pin".
+KNOWN_QWEN3_REVISIONS: dict[str, str] = {
+    QWEN3_BF16: "a6eb4f68e4b056f1215157bb696209bc82a6db48",
+    QWEN3_8BIT: "e7dd0585652209fa0d7783659aad4e8a324de11c",
+}
 
 
 def _default_data() -> Path:
@@ -73,12 +84,26 @@ class Settings(BaseSettings):
     kokoro_model: str = "mlx-community/Kokoro-82M-bf16"
     kokoro_revision: str = "a71e4d38b236d968966a2002c4c895dbd12b1c3c"
     kokoro_langs: str = "a,b"
-    qwen3_model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
-    qwen3_revision: str = "e7dd0585652209fa0d7783659aad4e8a324de11c"
+    qwen3_model: str = QWEN3_BF16
+    qwen3_revision: str = ""  # empty: the pinned revision for a known model, else "main" (resolved_qwen3_revision)
+    # Qwen3 sampling, passed to every generate call (FR-10)
+    qwen3_temperature: float = 0.6
+    qwen3_top_p: float = 0.9
+    qwen3_top_k: int = 50
+    qwen3_repetition_penalty: float = 1.05
     asr_model: str = "mlx-community/whisper-large-v3-turbo-asr-fp16"
     asr_revision: str = "624c19c9af5603fa73b83bce14d4aeea96156d18"
     asr_engine: str = "whisper"
+    # Reference window for cloning (FR-3): target length and the preferred range, in seconds
     clone_ref_s: float = 15
+    clone_ref_min_s: float = 12
+    clone_ref_max_s: float = 20
+    # Pause after each script boundary, in ms (FR-15); `end` is always 0
+    pause_sentence_ms: int = 350
+    pause_question_ms: int = 450
+    pause_ellipsis_ms: int = 800
+    pause_paragraph_ms: int = 900
+    pause_clause_ms: int = 150
     # Fake engine knobs (tests and QA with VOICELOOM_ENGINES=fake)
     fake_delay_s: float = 0
     fake_fail_on_text: str = ""
@@ -119,6 +144,17 @@ class Settings(BaseSettings):
     def allowed_host_list(self) -> list[str]:
         extra = [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
         return ["127.0.0.1", "localhost", *extra]
+
+    @property
+    def resolved_qwen3_revision(self) -> str:
+        """The explicit revision, else the pin for a known model, else "main" (with a warning)."""
+        if self.qwen3_revision.strip():
+            return self.qwen3_revision.strip()
+        pinned = KNOWN_QWEN3_REVISIONS.get(self.qwen3_model)
+        if pinned:
+            return pinned
+        log.warning("unknown Qwen3 model %s with no VOICELOOM_QWEN3_REVISION set: loading 'main'", self.qwen3_model)
+        return "main"
 
     @property
     def engine_list(self) -> list[str]:
