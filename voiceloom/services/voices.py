@@ -1,4 +1,5 @@
-"""Voices use cases (FR-1 to FR-5): list, preview, clone, rename, delete.
+"""Voices use cases (FR-1 to FR-5): list, preview, clone, rename, delete; the clone reference (re-prepare, re-pick,
+read the reference and its audio).
 
 Voice ids: a ULID is a cloned voice (a `voices` row). Anything else is a stock voice id of the stock engine,
 and `engine:voice` is accepted too. Stock voices come from the engine manifest, so listing them never loads a
@@ -7,7 +8,9 @@ model (AC-11).
 
 from __future__ import annotations
 
+import json
 import logging
+import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,6 +49,35 @@ def sample_key(voice_id: str) -> str:
     return f"voices/{voice_id}/sample.wav"
 
 
+def reference_audio_key(voice_id: str) -> str:
+    return f"voices/{voice_id}/ref.wav"
+
+
+def reference_meta_key(voice_id: str) -> str:
+    return f"voices/{voice_id}/ref.json"
+
+
+def transcript_key(voice_id: str) -> str:
+    return f"voices/{voice_id}/transcript.json"
+
+
+def new_seed() -> int:
+    """A clone's sampling seed, 0 <= seed < 2**31 (FR-11)."""
+    return secrets.randbelow(2**31)
+
+
+def _read_json(blobs: BlobStore, key: str) -> dict[str, Any] | None:
+    """A JSON blob, or None when it is missing or unreadable."""
+    try:
+        if not blobs.exists(key):
+            return None
+        data = json.loads(blobs.get(key))
+    except Exception:
+        log.warning("could not read %s", key)
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def preview_key(engine: str, voice_id: str) -> str:
     """Same key the worker's preview_voice handler writes (ARCHITECTURE "Blob folder")."""
     return f"previews/{engine}/{voice_id.replace(':', '_')}.wav"
@@ -70,6 +102,8 @@ def _stock(settings: Settings) -> list[dict[str, Any]]:
             "language": v.language,
             "status": "ready",
             "transcript": None,
+            "ref_text": None,
+            "reference_outdated": False,
             "error": None,
             "licence": v.licence,
             "created_at": None,
@@ -79,8 +113,10 @@ def _stock(settings: Settings) -> list[dict[str, Any]]:
     ]
 
 
-def voice_out(row: dict[str, Any]) -> dict[str, Any]:
-    """The public shape of a cloned voice row (no blob keys)."""
+def voice_out(row: dict[str, Any], blobs: BlobStore | None = None) -> dict[str, Any]:
+    """The public shape of a cloned voice row (no blob keys). `reference_outdated` is true when the voice's
+    ref.json exists but has no `method` (prepared before whole-sentence references)."""
+    meta = _read_json(blobs, reference_meta_key(row["id"])) if blobs is not None else None
     return {
         "id": row["id"],
         "name": row["name"],
@@ -90,6 +126,8 @@ def voice_out(row: dict[str, Any]) -> dict[str, Any]:
         "language": row.get("language"),
         "status": row["status"],
         "transcript": row.get("transcript"),
+        "ref_text": row.get("ref_text"),
+        "reference_outdated": meta is not None and not meta.get("method"),
         "error": row.get("error"),
         "licence": None,
         "created_at": row.get("created_at"),
@@ -99,7 +137,7 @@ def voice_out(row: dict[str, Any]) -> dict[str, Any]:
 
 def list_voices(b: Backends) -> list[dict[str, Any]]:
     """Stock voices of the stock engine, then every saved cloned voice (newest first)."""
-    cloned = [voice_out(r) for r in b.store.list_voices() if r["kind"] == "cloned"]
+    cloned = [voice_out(r, b.blobs) for r in b.store.list_voices() if r["kind"] == "cloned"]
     return _stock(b.settings) + cloned
 
 
@@ -241,12 +279,13 @@ def clone(
                 status="preparing",
                 sample_blob=key,
                 transcript=text,
+                seed=new_seed(),
             )
             b.queue.enqueue("prepare_voice", {"voice_id": voice_id}, priority=PRIORITY_VOICE, engine=engine)
     except BaseException:
         b.blobs.delete(key)
         raise
-    return voice_out(row)
+    return voice_out(row, b.blobs)
 
 
 # -- rename / delete -------------------------------------------------------------------------------------
@@ -256,7 +295,7 @@ def rename(b: Backends, voice_id: str, name: str | None) -> dict[str, Any]:
     get_cloned(b, voice_id)
     row = b.store.update_voice(voice_id, name=clean_name(name))
     assert row is not None
-    return voice_out(row)
+    return voice_out(row, b.blobs)
 
 
 def delete(b: Backends, voice_id: str) -> None:
@@ -271,3 +310,100 @@ def delete(b: Backends, voice_id: str) -> None:
         )
     b.blobs.delete_prefix(f"voices/{voice_id}")
     b.blobs.delete(preview_key(row["engine"], voice_id))
+
+
+# -- reference (FR-5 to FR-7) ----------------------------------------------------------------------------
+
+
+def _cloned_by_any_id(b: Backends, voice_id: str) -> dict[str, Any]:
+    """A cloned voice row; 404 for a stock id, a non-ULID, a deleted or an unknown voice."""
+    if not is_valid_id(voice_id):
+        raise _not_found()
+    return get_cloned(b, voice_id)
+
+
+def _require_ready(row: dict[str, Any]) -> None:
+    if row["status"] != "ready":
+        raise AppError("voice_not_ready", "The voice is not ready yet.", 409, {"status": row["status"]})
+
+
+def _require_idle(row: dict[str, Any]) -> None:
+    if row["status"] == "preparing":
+        raise AppError("voice_busy", "The voice is being prepared. Try again when it is ready.", 409)
+
+
+def _enqueue_prepare(b: Backends, row: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Set the voice `preparing` and enqueue prepare_voice in one transaction (re-checking it is idle)."""
+    with b.store.transaction():
+        current = _cloned_by_any_id(b, row["id"])
+        _require_idle(current)
+        updated = b.store.update_voice(row["id"], status="preparing", error=None)
+        b.queue.enqueue("prepare_voice", payload, priority=PRIORITY_VOICE, engine=current["engine"])
+    assert updated is not None
+    return voice_out(updated, b.blobs)
+
+
+def prepare_again(b: Backends, voice_id: str) -> dict[str, Any]:
+    """FR-5: transcribe the stored sample again and pick the window automatically."""
+    row = _cloned_by_any_id(b, voice_id)
+    _require_idle(row)
+    if not row["sample_blob"] or not b.blobs.exists(row["sample_blob"]):
+        raise AppError("no_sample", "This voice has no stored sample to prepare again.", 409)
+    b.blobs.delete(transcript_key(voice_id))  # stale: the job must transcribe again
+    return _enqueue_prepare(b, row, {"voice_id": voice_id})
+
+
+def _sentences(b: Backends, voice_id: str) -> list[dict[str, Any]] | None:
+    data = _read_json(b.blobs, transcript_key(voice_id))
+    if data is None or not isinstance(data.get("sentences"), list):
+        return None
+    return [
+        {"index": s.get("index"), "start_s": s.get("start_s"), "end_s": s.get("end_s"), "text": s.get("text")}
+        for s in data["sentences"]
+        if isinstance(s, dict)
+    ]
+
+
+def set_reference_start(b: Backends, voice_id: str, start_sentence: int) -> dict[str, Any]:
+    """FR-6: re-pick the window starting at a sentence of transcript.json (the job transcribes first if the
+    file is missing, and then checks the index itself)."""
+    row = _cloned_by_any_id(b, voice_id)
+    _require_idle(row)
+    if not row["sample_blob"] or not b.blobs.exists(row["sample_blob"]):
+        raise AppError("no_sample", "This voice has no stored sample to prepare again.", 409)
+    sentences = _sentences(b, voice_id)
+    count = len(sentences) if sentences is not None else None
+    if start_sentence < 0 or (count is not None and start_sentence >= count):
+        raise AppError(
+            "validation_error",
+            "That sentence is not in the sample.",
+            422,
+            {"field": "start_sentence", "sentences": count},
+        )
+    return _enqueue_prepare(b, row, {"voice_id": voice_id, "start_sentence": start_sentence})
+
+
+def get_reference(b: Backends, voice_id: str) -> dict[str, Any]:
+    """FR-7: the reference window and the sample's sentences. Only the listed fields: never a path."""
+    row = _cloned_by_any_id(b, voice_id)
+    _require_ready(row)
+    meta = _read_json(b.blobs, reference_meta_key(voice_id)) or {}
+    return {
+        "ref_text": meta.get("ref_text", row.get("ref_text")),
+        "start_s": meta.get("start_s"),
+        "end_s": meta.get("end_s"),
+        "method": meta.get("method"),
+        "start_sentence": meta.get("start_sentence"),
+        "end_sentence": meta.get("end_sentence"),
+        "sentences": _sentences(b, voice_id),
+    }
+
+
+def reference_audio(b: Backends, voice_id: str) -> str:
+    """The ref.wav blob key of a ready cloned voice (404 / 409 as for get_reference)."""
+    row = _cloned_by_any_id(b, voice_id)
+    _require_ready(row)
+    key = reference_audio_key(voice_id)
+    if not b.blobs.exists(key):
+        raise AppError("not_found", "The voice has no reference clip.", 404)
+    return key
