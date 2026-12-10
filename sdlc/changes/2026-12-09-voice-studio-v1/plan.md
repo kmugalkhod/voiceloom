@@ -320,6 +320,17 @@ streams once step 1 is in.
   `VOICELOOM_MAX_UPLOAD_MB` plus 64 KB for the form fields, checked on `Content-Length` and again while the body
   streams in. Deleting a voice also cancels its queued `prepare_voice`/`preview_voice` jobs.
 - T-27: devserver lives in T-28 (T-4 branch); start.sh uses voiceloom.api + voiceloom.worker directly
+- 2026-12-10 — T-32 (dev-1): `scripts/seed.py` writes the demo data straight into the store, blob folder and queue under
+  `VOICELOOM_DATA` (synthetic WAV audio) instead of through the REST API, because the generations (T-16) and voices (T-8)
+  APIs were not on the integration branch yet. Its `{url}` argument is kept for compatibility and only used for an
+  optional `/api/health` check. It is repeatable (replaces its own rows by title/name). Its data folder is `--data`,
+  else `VOICELOOM_DATA`, else the repo's `./data` from `voiceloom.config.dev_data_dir()`, the one helper the devserver
+  should also use for its default (the T-4 devserver has its own `REPO_ROOT / "data"` constant; switch it to the
+  helper when T-4 merges). It exits 2 rather than write into the user's library (`~/Library/Application
+  Support/Voiceloom`) unless `--i-really-mean-the-user-library` is given. For the board, the human sets
+  `commands.seed` in sdlc.yaml (F-9) to: `.venv/bin/python scripts/seed.py {url} --data data`, the folder
+  `commands.start` (the devserver) serves. Its worker should use `VOICELOOM_ENGINES=fake` and e.g.
+  `VOICELOOM_FAKE_DELAY_S=2` so the generating narration and the preparing voice stay visibly in progress.
 - 2026-12-10 — Generations and segments API (T-16, T-17, dev-2):
   - Segments are addressed by id, as in the spec table. `idx` stays the REAL ordering rank (the same value the
     SSE events carry, so the UI can sort REST and SSE data together); REST responses add `position`, the 1-based
@@ -352,3 +363,5 @@ streams once step 1 is in.
   statuses have no `cancelled`). The frontend shows them as "Cancelled" with no spinner while the generation is
   `cancelled`: `segmentChipStatus(segment, generation)` in `components/StatusChip.tsx` maps queued/generating to the
   `cancelled` chip. SegmentRow (T-19, not merged yet) must render its chip through this helper.
+- 2026-12-10 — T-32 (dev-1, lead): T-32 tagged on the 'History – populated' mockup frame so fidelity can check seeded
+  data; seed command set in sdlc.yaml by the lead (F-12)
