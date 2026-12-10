@@ -108,8 +108,8 @@ def test_stale_rev_result_discarded(settings, store, blobs, queue):
     sid = segs[0]["id"]
 
     class EditDuringSynth(FakeEngine):
-        def synthesize(self, text, voice, *, speed=1.0):
-            out = super().synthesize(text, voice, speed=speed)
+        def synthesize(self, text, voice, *, speed=1.0, seed=None):
+            out = super().synthesize(text, voice, speed=speed, seed=seed)
             store.update_segment(sid, text="Edited text.", rev=2, status="queued")  # the API edits meanwhile
             return out
 
@@ -141,8 +141,8 @@ def test_cancelled_generation_skips_and_abandons(settings, store, blobs, queue):
     gen, segs = enqueue_generation(store, queue, texts=["A.", "B."])
 
     class CancelDuringSynth(FakeEngine):
-        def synthesize(self, text, voice, *, speed=1.0):
-            out = super().synthesize(text, voice, speed=speed)
+        def synthesize(self, text, voice, *, speed=1.0, seed=None):
+            out = super().synthesize(text, voice, speed=speed, seed=seed)
             store.update_generation(gen["id"], status="cancelled")
             queue.cancel_for_generation(gen["id"])
             return out
@@ -353,9 +353,9 @@ def test_cloned_voice_generation_uses_reference(settings, store, blobs, queue):
     seen = []
 
     class SeeVoice(FakeEngine):
-        def synthesize(self, text, voice, *, speed=1.0):
+        def synthesize(self, text, voice, *, speed=1.0, seed=None):
             seen.append(voice)
-            return super().synthesize(text, voice, speed=speed)
+            return super().synthesize(text, voice, speed=speed, seed=seed)
 
     voice = _sample_voice(store, blobs, transcript="Words.", seconds=12)
     queue.enqueue("prepare_voice", {"voice_id": voice["id"]}, priority=PRIORITY_VOICE)

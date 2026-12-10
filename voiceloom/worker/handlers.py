@@ -92,6 +92,19 @@ def _speed(generation: dict[str, Any]) -> float:
     return min(1.3, max(0.7, speed))
 
 
+def voice_seed(ctx: Context, voice_id: str) -> int | None:
+    """The cloned voice's seed (FR-11); None for stock voices and for clones without one."""
+    if not is_valid_id(voice_id):
+        return None
+    row = ctx.store.get_voice(voice_id)
+    return None if row is None or row.get("seed") is None else int(row["seed"])
+
+
+def take_seed(base: int | None, take: int) -> int | None:
+    """Seed for the take being made: take 1 uses the voice's seed, each Regenerate the next one (seed + take - 1)."""
+    return None if base is None else base + take - 1
+
+
 def generate_segment(ctx: Context, job: Job) -> None:
     store, payload = ctx.store, job["payload"]
     seg_id = payload.get("segment_id") or job.get("segment_id")
@@ -110,9 +123,10 @@ def generate_segment(ctx: Context, job: Job) -> None:
         return
     try:
         engine_name, voice = resolve_voice(ctx, gen["voice_id"], job.get("engine"))
+        seed = take_seed(voice_seed(ctx, gen["voice_id"]), seg["take"] + 1)
         engine = ctx.manager.tts(engine_name)
         ctx.manager.set_state("generating")
-        result = engine.synthesize(seg["text"], voice, speed=_speed(gen))
+        result = engine.synthesize(seg["text"], voice, speed=_speed(gen), seed=seed)
     except Exception as exc:
         store.update_segment(seg_id, expect_rev=want_rev, status="failed", error=_short(exc))
         raise JobError(_short(exc)) from exc
@@ -434,7 +448,7 @@ def preview_voice(ctx: Context, job: Job) -> None:
     try:
         engine = ctx.manager.tts(engine_name)
         ctx.manager.set_state("generating")
-        result = engine.synthesize(payload.get("text") or PREVIEW_TEXT, voice)
+        result = engine.synthesize(payload.get("text") or PREVIEW_TEXT, voice, seed=voice_seed(ctx, voice_id))
     finally:
         ctx.manager.set_state("idle")
         ctx.manager.touch()
