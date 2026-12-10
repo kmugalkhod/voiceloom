@@ -142,6 +142,20 @@ describe('SegmentRow states', () => {
     expect(onPause).toHaveBeenCalled()
   })
 
+  it('a queued row of a cancelled generation shows Cancelled with no spinner', () => {
+    renderList([seg('s1', 0), seg('s2', 1, { status: 'queued', duration_s: null })], { generationStatus: 'cancelled' })
+    const rows = screen.getAllByRole('listitem')
+    expect(within(rows[1]).getByText('Cancelled')).toBeInTheDocument()
+    expect(within(rows[1]).queryByText('Queued')).not.toBeInTheDocument()
+    expect(rows[1].querySelector('.spinner')).toBeNull()
+    expect(within(rows[0]).getByText('Done')).toBeInTheDocument()
+  })
+
+  it('a queued row of a running generation still shows Queued', () => {
+    render(<SegmentRow generationId={GEN} segment={seg('s1', 0, { status: 'queued', duration_s: null })} generationStatus="generating" number={1} />)
+    expect(screen.getByText('Queued')).toBeInTheDocument()
+  })
+
   it('shows the status chip, the take and the timecodes', () => {
     renderList([seg('s1', 0, { duration_s: 5.62 }), seg('s2', 1, { duration_s: 4.18, take: 2 })])
     const rows = screen.getAllByRole('listitem')

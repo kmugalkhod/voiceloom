@@ -2,12 +2,14 @@
 // durations and the pause between sentences. "Insert sentence below" opens an empty edit row under the row.
 
 import { Fragment, useState } from 'react'
-import type { Segment } from '../api/types'
+import type { GenerationStatus, Segment } from '../api/types'
 import { NewSegmentRow, SegmentRow } from './SegmentRow'
 
 export interface SegmentListProps {
   generationId: string
   segments: Segment[]
+  /** The generation's status, passed to every row's status chip. */
+  generationStatus?: GenerationStatus | null
   /** Pause between sentences in ms (the generation's `pause_ms`, default 300). */
   pauseMs?: number
   playingId?: string | null
@@ -34,6 +36,7 @@ export function segmentStarts(segments: Segment[], pauseMs: number): Map<string,
 export function SegmentList({
   generationId,
   segments,
+  generationStatus = null,
   pauseMs = 300,
   playingId = null,
   playingProgress = 0,
@@ -54,6 +57,7 @@ export function SegmentList({
           <SegmentRow
             generationId={generationId}
             segment={seg}
+            generationStatus={generationStatus}
             number={i + 1}
             startS={starts.get(seg.id) ?? null}
             playing={seg.id === playingId}

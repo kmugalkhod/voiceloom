@@ -5,10 +5,10 @@
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { deleteSegment, editSegment, insertSegment, isApiError, regenerateSegment } from '../api/client'
-import type { Segment } from '../api/types'
+import type { GenerationStatus, Segment } from '../api/types'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
-import { StatusChip } from './StatusChip'
+import { segmentChipStatus, StatusChip } from './StatusChip'
 
 /** `0:05.620` — minutes, seconds and milliseconds. */
 export function formatTimecode(seconds: number): string {
@@ -31,6 +31,8 @@ function pad(n: number): string {
 export interface SegmentRowProps {
   generationId: string
   segment: Segment
+  /** The generation's status: while it is `cancelled`, unstarted rows read "Cancelled" (T-35). */
+  generationStatus?: GenerationStatus | null
   /** 1-based position shown in the № column and in every aria-label. */
   number: number
   /** Start of this sentence in the narration, in seconds (null when not known yet). */
@@ -50,6 +52,7 @@ export interface SegmentRowProps {
 export function SegmentRow({
   generationId,
   segment,
+  generationStatus = null,
   number,
   startS = null,
   playing = false,
@@ -205,7 +208,7 @@ export function SegmentRow({
         )}
       </div>
       <span className="seg-status">
-        <StatusChip status={segment.status} durationS={segment.duration_s} />
+        <StatusChip status={segmentChipStatus(segment.status, generationStatus)} durationS={segment.duration_s} />
         {segment.take > 1 && <span className="take">take {segment.take}</span>}
       </span>
       <div className="seg-actions">
