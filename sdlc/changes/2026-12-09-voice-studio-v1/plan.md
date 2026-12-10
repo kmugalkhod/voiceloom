@@ -389,3 +389,10 @@ streams once step 1 is in.
   renders at the end of the page content (the mockup draws it just outside `main.content`) and only once the
   narration is `done`. Edits, regenerates, inserts and deletes call `resume()` on the event stream instead of
   patching rows locally. Cancel shows the cancelled state as soon as `POST /cancel` succeeds.
+- 2026-12-10 — History page (T-24, dev-2): the row download is `ExportMenu` with `variant="icon"` (the designed
+  icon button, menu items without sub lines, disabled unless the narration is `done`). Play is enabled for `done`
+  and `partial` rows. It fetches the generation and plays it in `NarrationPlayer` (autoPlay from sentence 1)
+  below the table. `Generation.voice_deleted` is added to `api/types.ts` for the "(deleted)" voice. The 20 px orb
+  uses `historyOrbStyle` in `HistoryTable.tsx`, the same hash as T-9's `orbStyle` (VoiceCard, not on integration
+  yet). Fold both into one helper once T-9 merges. The page states follow the search the data was loaded for, so
+  clearing a search does not flash the empty-library state.
