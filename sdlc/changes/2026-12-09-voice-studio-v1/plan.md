@@ -298,6 +298,7 @@ streams once step 1 is in.
   the card's tooltip; the visible licence lines (Kokoro under stock voices, Qwen3-TTS/Whisper in the dialog) are
   passed in by the Voices page from `/api/voices` (T-10), never hardcoded. `VoicesPage` gets a first cut (page head,
   "Clone a voice", the created voices) so the dialog can be used in a browser before T-10.
+- ExportMenu enabled on partial per approved mockup (spec UX said disabled); the 409 notice lists not-ready sentences (T-23, lead decision)
 - 2026-12-10 — Backend core (T-6, T-11 to T-14, dev-1):
   - `Transcriber.transcribe` returns `TranscriptResult(text, segments, language)` rather than a bare segment list,
     so `prepare_voice` gets both.
