@@ -1,0 +1,452 @@
+{
+  "epic": {
+    "title": "Clone quality + script-aware pacing",
+    "description": "Fix the cloned-voice quality problems the owner measured, and make narrations follow the script (approved variant D). Reference clips are picked on whole sentences from Whisper word timestamps, and the owner can see the reference, play it, pick another start sentence and prepare a voice again. Cloning uses the pinned bf16 Qwen3-TTS model, temperature 0.6 / top_p 0.9, a seed stored per voice and lang_code from the voice's language. Scripts are split into groups of sentences (up to 300 characters) with a stored pause after each group: 350 ms after a sentence, 450 ms after a question, 800 ms after an ellipsis and 900 ms at a paragraph break. Exports and the Studio player use those pauses, and SRT keeps one cue per sentence. The schema change only adds columns, and legacy generations behave exactly as before."
+  },
+  "ui": true,
+  "design_reason": "The Reference panel on the voice card (its sentence picker, playback and outdated hint) and the pause markers between Studio rows are new components that the voice-studio-v1 mockup does not cover, so they need a new design; the slider label, the player pauses and the 'Part n of N' copy reuse screens that are already designed.",
+  "human": [
+    {
+      "title": "Run the real-engine check and the bench comparison on the owner's Mac (AC-17)",
+      "why": "Tests never load real models. Only the owner's Mac has the bf16 model and the 'Kunal-voice-90s' sample: re-prepare that voice, run `.venv/bin/pytest -m engine` and `scripts/bench.py --compare` on the 63-sentence set, and confirm 0 stray 'A', about 7/63 or fewer differences, and peak RSS of about 5 GB or less."
+    },
+    {
+      "title": "Listen to a script-paced narration and judge whether its opening sounds 'paced' like variant D",
+      "why": "The intent's success measure is a listening judgement that only the owner can make."
+    }
+  ],
+  "stories": [
+    {
+      "id": "S1",
+      "title": "Foundation: additive schema, new settings, engine interfaces",
+      "description": "The owner's existing library opens safely with the new columns, every new setting exists with its default, and the engine protocol has the seed and word-timestamp interfaces that the later stories build on.",
+      "acceptance": [
+        "A database with the voice-studio-v1 schema opens; voices.seed, segments.brk and segments.pause_after_ms are added; rows are intact; running the migration twice is harmless (AC-16)",
+        "All new VOICELOOM_* settings load with the spec's defaults; the Qwen3 revision resolves for the bf16 and 8-bit models",
+        "TTSEngine.synthesize accepts seed=; the fake engine records it; the fake transcriber returns words when asked"
+      ],
+      "tasks": [
+        {
+          "id": "T1",
+          "title": "Schema columns, idempotent migrate(), store signatures",
+          "description": "Add voices.seed, segments.brk (with a CHECK in the fresh DDL only) and segments.pause_after_ms to SCHEMA. Add migrate(conn): PRAGMA table_info, then ALTER TABLE ADD COLUMN when a column is missing, under BEGIN IMMEDIATE, called from apply_schema. In the store, insert_generation accepts pieces (text, brk, pause_after_ms) as well as plain strings, so scripts/seed.py keeps working. insert_segment takes brk and pause_after_ms; insert_voice and update_voice accept seed.",
+          "files": [
+            "voiceloom/store/schema.py",
+            "voiceloom/store/sqlite.py",
+            "tests/test_migration.py",
+            "tests/test_store.py"
+          ],
+          "acceptance": [
+            "test_migration.py builds a DB from the exact v1 DDL with rows, migrates twice, and every row is intact with the new columns NULL",
+            "insert_generation with plain strings stores NULL brk/pause_after_ms; with pieces it stores them",
+            "insert_voice and update_voice round-trip seed",
+            "tests/test_seed.py still passes"
+          ],
+          "qa": "Copy a v1-schema data folder, start the devserver against it, then GET /api/voices and /api/generations: the existing voices and generations are listed and open. Restart and check again.",
+          "check": "deep",
+          "ui": false,
+          "design": "none",
+          "depends_on": []
+        },
+        {
+          "id": "T2",
+          "title": "New settings and Qwen3 revision resolution in config",
+          "description": "Add to config.py: CLONE_REF_S/MIN_S/MAX_S (15/12/20); QWEN3_MODEL defaulting to the bf16 repo; QWEN3_REVISION defaulting to ''; the KNOWN_QWEN3_REVISIONS map (bf16 a6eb4f6\u2026, 8-bit e7dd058\u2026) and a resolved_qwen3_revision property ('main' plus a warning for an unknown model); QWEN3_TEMPERATURE/TOP_P/TOP_K/REPETITION_PENALTY (0.6/0.9/50/1.05); PAUSE_SENTENCE/QUESTION/ELLIPSIS/PARAGRAPH/CLAUSE_MS (350/450/800/900/150).",
+          "files": [
+            "voiceloom/config.py",
+            "tests/test_config.py"
+          ],
+          "acceptance": [
+            "With no env set, the defaults match FR-3, FR-9, FR-10 and FR-15",
+            "With VOICELOOM_QWEN3_MODEL set to the 8-bit repo and no revision, resolved_qwen3_revision is e7dd058\u2026",
+            "An unknown model with no revision resolves to 'main' and logs a warning"
+          ],
+          "qa": "none",
+          "check": "light",
+          "ui": false,
+          "design": "none",
+          "depends_on": []
+        },
+        {
+          "id": "T3",
+          "title": "Engine protocol: TranscriptWord, words, seed kwarg; fake and Kokoro",
+          "description": "In engines/base.py, add the TranscriptWord dataclass (start_s, end_s, text), TranscriptSegment.words: tuple[TranscriptWord, ...] = (), and keyword-only seed: int | None = None on TTSEngine.synthesize, plus words=False on the transcriber protocol. The fake engine records last_seed and seeds; the fake transcriber returns synthetic words when words=True. Kokoro accepts seed and ignores it.",
+          "files": [
+            "voiceloom/engines/base.py",
+            "voiceloom/engines/fake.py",
+            "voiceloom/engines/kokoro.py",
+            "tests/test_engines_fake.py"
+          ],
+          "acceptance": [
+            "fake.synthesize(..., seed=7) records 7 in last_seed and seeds",
+            "The fake transcriber with words=True returns segments with non-empty, time-ordered words; without it, words is empty",
+            "Existing engine tests pass unchanged"
+          ],
+          "qa": "none",
+          "check": "light",
+          "ui": false,
+          "design": "none",
+          "depends_on": []
+        }
+      ]
+    },
+    {
+      "id": "S2",
+      "title": "Reference clips cut on whole sentences, with re-prepare and re-pick",
+      "description": "prepare_voice picks the reference window on sentence boundaries in silence, using Whisper word timestamps, and stores transcript.json and ref.json v2. The owner can prepare a voice again, choose a start sentence, read the reference, and download its audio through the API.",
+      "acceptance": [
+        "AC-1: in the Egypt/'A' fixture, the window ends between 86.06 and 86.16 s and ref_text ends with 'from Egypt.'",
+        "AC-2: the chosen window is 12\u201320 s, starts and ends on sentences, and both boundaries are in gaps of at least 120 ms",
+        "AC-3: with no words, the segment fallback runs and records method 'segments'",
+        "AC-4, AC-5, AC-6: re-prepare, re-pick without Whisper, and the reference endpoints behave as FR-5 to FR-7 describe"
+      ],
+      "tasks": [
+        {
+          "id": "T4",
+          "title": "Pure sentence/window picker in voiceloom/voice/reference.py",
+          "description": "New package voiceloom/voice with the Sentence and Window dataclasses, sentences_from_words(words), pick_window(sentences, audio, sr, *, target, min_s, max_s, hard_max) and window_from(sentences, start_index, \u2026). It uses pure numpy and imports no models. Words are duck-typed (start_s, end_s, text) so this task does not wait on T3. It covers sentence-end punctuation plus closing quotes, gap-based edges (min(0.15, gap/2) at the start, min(0.20, gap/2) at the end, a 120 ms silence rule), the score (closeness to the target, speech ratio, loudness evenness), the 3\u201330 s fallback range, and window_from extending towards 15 s without passing 20 s (a single sentence of up to 30 s is allowed).",
+          "files": [
+            "voiceloom/voice/__init__.py",
+            "voiceloom/voice/reference.py",
+            "tests/test_reference.py"
+          ],
+          "acceptance": [
+            "test_dangling_word_excluded (AC-1) passes",
+            "test_window_on_sentence_boundaries_in_gaps and test_prefers_12_to_20s (AC-2) pass",
+            "pick_window returns None when no whole-sentence run of 3\u201330 s exists",
+            "window_from(i) starts at sentence i and is at most 20 s, or one sentence of at most 30 s",
+            "test_import_discipline still passes (no model imports)"
+          ],
+          "qa": "none",
+          "check": "normal",
+          "ui": false,
+          "design": "none",
+          "depends_on": []
+        },
+        {
+          "id": "T5",
+          "title": "Whisper word timestamps and the prepare_voice rewrite",
+          "description": "whisper.py: transcribe(audio, language, *, words=False) passes word_timestamps=True and maps s['words'] defensively to TranscriptWord. handlers.prepare_voice reads the payload {voice_id, start_sentence?}. Without start_sentence it transcribes with words, writes transcript.json, and runs pick_window, falling back to pick_reference_window with method 'segments'. With start_sentence it reuses transcript.json (transcribing first if the file is missing) and runs window_from. It writes ref.wav and ref.json v2 (ref_text, language, start_s, end_s, method, start_sentence, end_sentence, seed, version 2), fills a missing seed with secrets.randbelow(2**31), and replaces the engine prepare_voice load with a static sf.info length check. Change only prepare_voice and its helpers in handlers.py; T8 edits generate_segment and preview_voice.",
+          "files": [
+            "voiceloom/engines/whisper.py",
+            "voiceloom/engines/qwen3tts.py",
+            "voiceloom/worker/handlers.py",
+            "tests/test_worker.py"
+          ],
+          "acceptance": [
+            "test_prepare_voice_falls_back_without_words (AC-3) passes",
+            "After a prepare, transcript.json holds the sentence list and ref.json has method 'sentences', the sentence indexes and the seed",
+            "A prepare with start_sentence=3 does not call the transcriber again (the fake call count is unchanged) and ref.json start_sentence is 3",
+            "A voice with no seed gets one; a voice with a seed keeps it",
+            "prepare_voice never calls manager.tts()",
+            "test_qa_s3_reference_window.py still passes"
+          ],
+          "qa": "Via the API with the fake engine: clone a voice from an uploaded sample and wait for it to be ready, then GET /api/voices/{id}/reference. method is 'sentences', ref_text ends on sentence punctuation, and sentences is a non-empty list.",
+          "check": "normal",
+          "ui": false,
+          "design": "none",
+          "depends_on": [
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ]
+        },
+        {
+          "id": "T6",
+          "title": "Voice reference API: prepare, get/set reference, reference audio",
+          "description": "services/voices.py: a seed at clone time (secrets.randbelow(2**31)). prepare_again: 409 voice_busy while preparing, 409 no_sample without a stored sample; it deletes transcript.json, sets the voice to preparing and enqueues prepare_voice. get_reference reads ref.json and transcript.json and never returns paths. set_reference_start: 422 when the index is out of range; it enqueues prepare_voice with start_sentence. reference_audio_key. voice_out adds ref_text and reference_outdated (true when ref.json has no method). routes_voices.py: POST /api/voices/{id}/prepare (202), GET and POST /api/voices/{id}/reference, GET /api/voices/{id}/reference/audio (audio/wav, Cache-Control: no-store). Ids are validated as ULIDs. Stock, deleted or unknown voices get 404; a voice that is not ready gets 409. Tests use ref.json/transcript.json fixtures and the fake worker.",
+          "files": [
+            "voiceloom/services/voices.py",
+            "voiceloom/api/routes_voices.py",
+            "tests/test_api_voices.py"
+          ],
+          "acceptance": [
+            "test_prepare_again_legacy_voice (AC-4): a ref.json without method is re-prepared to ready; the voice keeps its id and name, gets a seed, and its generations still open",
+            "test_set_reference_start_reuses_transcript (AC-5) passes",
+            "test_reference_audio_length (\u00b11 frame), test_reference_stock_404 and test_reference_not_ready_409 (AC-6) pass",
+            "An out-of-range start_sentence answers 422; a non-ULID id answers 404 or 422; no response contains a filesystem path",
+            "A newly cloned voice has 0 \u2264 seed < 2^31"
+          ],
+          "qa": "With curl against the devserver: POST /api/voices/{id}/prepare returns 202 with status preparing, then ready. GET reference returns the FR-7 shape. POST reference {start_sentence: 1} returns 202, and GET then shows start_sentence 1. GET reference/audio returns a WAV. A stock voice id gets 404, a voice that is preparing gets 409, index 999 gets 422, and an Origin from another host is rejected.",
+          "check": "deep",
+          "ui": false,
+          "design": "none",
+          "depends_on": [
+            "T1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S3",
+      "title": "Cloning defaults: bf16, cooler sampling, a seed per voice, lang_code",
+      "description": "The Qwen3 engine loads the pinned bf16 model, passes the sampling settings and lang_code, and seeds mx.random with seed + take \u2212 1. The owner gets a bench tool to repeat the measurement.",
+      "acceptance": [
+        "AC-7: default bf16 at a6eb4f6\u2026; the 8-bit model set by env alone gets e7dd058\u2026",
+        "AC-8: temperature 0.6, top_p 0.9, top_k 50, repetition_penalty 1.05 and lang_code 'english'; the seed for take 1 and seed+1 for take 2"
+      ],
+      "tasks": [
+        {
+          "id": "T7",
+          "title": "Qwen3 engine: revision, sampling kwargs, seed, LANG_CODES",
+          "description": "qwen3tts.py loads settings.QWEN3_MODEL at resolved_qwen3_revision, passes the sampling kwargs from settings to every generate call, calls mx.random.seed(seed) when a seed is given, and maps the voice language with LANG_CODES (region suffixes stripped, 'auto' otherwise). Tests stub the mlx_audio and mx modules. Add an engine-marked bf16 case under tests/engines/.",
+          "files": [
+            "voiceloom/engines/qwen3tts.py",
+            "tests/test_qwen3_args.py",
+            "tests/engines/test_qwen3_bf16.py"
+          ],
+          "acceptance": [
+            "test_default_bf16_revision and test_8bit_model_gets_its_pin (AC-7) pass",
+            "test_sampling_lang_and_seed (AC-8): en-GB \u2192 'english', xx \u2192 'auto', and mx.random.seed is called with the seed",
+            "The engine-marked test is skipped in the default pytest run"
+          ],
+          "qa": "none",
+          "check": "normal",
+          "ui": false,
+          "design": "none",
+          "depends_on": [
+            "T2",
+            "T3"
+          ]
+        },
+        {
+          "id": "T8",
+          "title": "Worker passes seed + take \u2212 1 to synthesis, and the seed to preview",
+          "description": "handlers.generate_segment passes seed=voice.seed + take \u2212 1 for cloned voices (None when the voice has no seed). preview_voice passes voice.seed. Change only these two functions in handlers.py (T5 owns prepare_voice), and put the tests in a new file so they do not collide with T5.",
+          "files": [
+            "voiceloom/worker/handlers.py",
+            "tests/test_worker_seed.py"
+          ],
+          "acceptance": [
+            "test_seed_plus_take: take 1 records the voice's seed and Regenerate (take 2) records seed+1 on the fake engine",
+            "A preview records the voice seed as is",
+            "Stock voices synthesise with seed None and nothing else changes"
+          ],
+          "qa": "Via the API with the fake engine: generate with a cloned voice, then regenerate a segment. The segment's take goes from 1 to 2 and the generation completes; the seeds themselves are checked by the unit tests.",
+          "check": "light",
+          "ui": false,
+          "design": "none",
+          "depends_on": [
+            "T1",
+            "T3"
+          ]
+        },
+        {
+          "id": "T9",
+          "title": "bench.py --compare and the CLAUDE.md re-prepare note",
+          "description": "scripts/bench.py gets --compare <script.txt> with a voice id. It transcribes each segment take with Whisper and prints the word differences against the script, plus the count of leading stray 'A'/'uh'. The tool is manual only, and the diff logic sits in a pure function with a unit test. CLAUDE.md gets one line: after upgrading, re-prepare cloned voices (Voices \u2192 Reference \u2192 Prepare again).",
+          "files": [
+            "scripts/bench.py",
+            "tests/test_bench_compare.py",
+            "CLAUDE.md"
+          ],
+          "acceptance": [
+            "The pure diff function counts the leading stray 'A'/'uh' and lists the word differences for given script and transcript strings",
+            "scripts/bench.py --help shows --compare",
+            "CLAUDE.md has the re-prepare line"
+          ],
+          "qa": "none",
+          "check": "light",
+          "ui": false,
+          "design": "none",
+          "depends_on": []
+        }
+      ]
+    },
+    {
+      "id": "S4",
+      "title": "Script-aware pacing in generation and export",
+      "description": "New generations split the script into groups of sentences with a boundary kind and a stored pause. The edit and insert rules keep pauses correct. Exports use the pause at each joint, give the timings per-sentence detail, and write one SRT cue per sentence. Legacy generations are unchanged.",
+      "acceptance": [
+        "AC-9 and AC-10: split_script returns the expected pieces and packs each line into pieces of at most 300 characters",
+        "AC-11: the AC-9 export has joints of 350/900/800 ms, 4 timing entries and 6 ordered SRT cues, each inside its segment",
+        "AC-12: a legacy generation exports exactly as with version 2, apart from the hash",
+        "AC-13: the boundary and pause are recomputed or kept as FR-18 says"
+      ],
+      "tasks": [
+        {
+          "id": "T10",
+          "title": "split_script with Piece/BOUNDARY_KINDS, and text/pacing.py",
+          "description": "split.py gets the Piece type, BOUNDARY_KINDS and split_script(text, max_chars). It reuses the existing sentence rules. A blank line is a paragraph break and a single newline a line break; '...'/'\u2026' followed by whitespace always ends a piece (ellipsis). Sentences of a line are packed greedily up to max_chars, ending in question or sentence; cuts inside a long sentence are clause; the last piece is end. split_text stays unchanged. pacing.py gets pause_for(brk, settings, pause_ms=None), which follows FR-15 with the pause_ms override and question = pause_ms + 100, and boundary_of(text), which returns question or sentence.",
+          "files": [
+            "voiceloom/text/split.py",
+            "voiceloom/text/pacing.py",
+            "tests/test_split_script.py",
+            "tests/test_pacing.py"
+          ],
+          "acceptance": [
+            "The AC-9 script gives exactly the 4 pieces with line/paragraph/ellipsis/end",
+            "AC-10: a paragraph of more than 300 characters gives pieces of at most 300 characters, with no sentence split unless it alone is longer than 300 characters",
+            "pause_for covers every kind, with and without pause_ms",
+            "test_split.py passes unchanged"
+          ],
+          "qa": "none",
+          "check": "normal",
+          "ui": false,
+          "design": "none",
+          "depends_on": [
+            "T2"
+          ]
+        },
+        {
+          "id": "T11",
+          "title": "Generation create with pieces and pauses; segment edit and insert rules",
+          "description": "services/generations.py: create uses split_script, stores settings.pacing='script', and stores brk and pause_after_ms per segment through pause_for. segment_out adds brk and pause_after_ms (null for legacy segments). clean_settings keeps pause_ms (0\u20132000). services/segments.py: after an edit, a sentence or question boundary and its pause are recomputed from the new text; the other kinds are kept. An insert derives its boundary from its own text and leaves the previous row unchanged. A delete leaves the previous pause unchanged. Edited text is never re-split.",
+          "files": [
+            "voiceloom/services/generations.py",
+            "voiceloom/services/segments.py",
+            "tests/test_api_generations.py",
+            "tests/test_api_segments.py"
+          ],
+          "acceptance": [
+            "POST a generation with the AC-9 script \u2192 4 segments with brk line/paragraph/ellipsis/end and pauses 350/900/800/0, and settings.pacing 'script'",
+            "With pause_ms=500: sentence and line \u2192 500, question \u2192 600, paragraph \u2192 900",
+            "test_edit_recomputes_question_pause and test_edit_keeps_paragraph_pause (AC-13) pass",
+            "Legacy segments return brk and pause_after_ms as null; the MCP tests still pass"
+          ],
+          "qa": "With curl: create a generation from the AC-9 script and GET it; check each segment's brk and pause_after_ms. PATCH segment 1's text to end in '?' and check that its pause becomes 450. Edit the paragraph segment and check that it keeps 900. Insert a row and check that the pause of the row before it is unchanged. Send pause_ms 5000 and check that it is rejected or clamped.",
+          "check": "normal",
+          "ui": false,
+          "design": "none",
+          "depends_on": [
+            "T1",
+            "T10"
+          ]
+        },
+        {
+          "id": "T12",
+          "title": "Exports: a pause per joint, sentence spans, SRT per sentence, version 3",
+          "description": "audio/export.py: concatenate(clips, sr, pauses: int | Sequence[int]); sentence_spans(audio, span, sentences), which splits the span by character share and snaps each inner cut to the quietest 20 ms frame within \u00b1300 ms, keeping cuts inside the span and in order. The timings JSON adds pause_after_ms and sentences; the SRT has one cue per sentence; segments_hash includes the pauses; EXPORT_FORMAT_VERSION = 3. services/exports.py passes each segment's pause_after_ms, or the generation's pause_ms for legacy segments. The sentences inside a segment are found with the existing sentence rules in split.py, which this task does not change.",
+          "files": [
+            "voiceloom/audio/export.py",
+            "voiceloom/services/exports.py",
+            "tests/test_export.py"
+          ],
+          "acceptance": [
+            "test_script_paced_export_pauses_and_srt_cues (AC-11): joints of 350/900/800 ms (\u00b11 sample), 4 timing entries, 6 ordered SRT cues, each inside its segment's span",
+            "test_legacy_generation_uniform_pause (AC-12): the WAV and timings match the version-2 output apart from the hash",
+            "Changing one pause changes segments_hash"
+          ],
+          "qa": "With curl against the devserver (fake engine): generate the AC-9 script, wait for every segment to be done, then export WAV, timings JSON and SRT. Check 4 timing entries with pause_after_ms and 6 SRT cues in order. Export an older (seeded) generation and check that it uses the uniform pause.",
+          "check": "normal",
+          "ui": false,
+          "design": "none",
+          "depends_on": [
+            "T1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S5",
+      "title": "Studio shows groups, pause markers and per-row pauses",
+      "description": "In the Studio, a script-paced generation shows 'Part n of N' rows and a quiet pause marker between rows. The player waits each row's own pause, and the slider reads 'Sentence pause' with a default of 350 ms. Legacy generations look and play exactly as before.",
+      "acceptance": [
+        "AC-14: pause markers (e.g. '\u00b6 0.9 s') between rows, playback with per-row pauses, and the slider labelled 'Sentence pause'",
+        "Legacy generations render and play unchanged"
+      ],
+      "tasks": [
+        {
+          "id": "T13",
+          "title": "Frontend API types and client for the new segment and voice fields",
+          "description": "types.ts: Segment.brk and pause_after_ms (nullable), Voice.ref_text and reference_outdated, the Reference type (FR-7), and generation settings pacing and pause_ms. client.ts: prepareVoice, getReference, setReferenceStart and referenceAudioUrl. Nothing in it is visible to the user.",
+          "files": [
+            "frontend/src/api/types.ts",
+            "frontend/src/api/client.ts",
+            "frontend/src/api/client.test.ts"
+          ],
+          "acceptance": [
+            "Client tests check that the new functions call the right method and path",
+            "tsc and eslint pass; the existing frontend tests stay green"
+          ],
+          "qa": "none",
+          "check": "light",
+          "ui": false,
+          "design": "none",
+          "depends_on": []
+        },
+        {
+          "id": "T14",
+          "title": "Pause markers between Studio rows and the 'Part n of N' label",
+          "description": "SegmentList renders a quiet marker between rows when the previous segment has a pause_after_ms: the length in seconds plus a symbol (\u00b6 paragraph, \u2026 ellipsis, ? question, none for sentence/line). SegmentRow shows 'Part n of N' for script-paced generations and 'Sentence n of N' for legacy ones. The marker styles use existing DESIGN.md tokens only, in their own block in app.css.",
+          "files": [
+            "frontend/src/components/SegmentList.tsx",
+            "frontend/src/components/SegmentList.test.tsx",
+            "frontend/src/components/SegmentRow.tsx",
+            "frontend/src/components/SegmentRow.test.tsx",
+            "frontend/src/styles/app.css"
+          ],
+          "acceptance": [
+            "A script-paced list shows '\u00b6 0.9 s' after a paragraph segment, '\u2026 0.8 s' after an ellipsis, and a marker with no symbol after a sentence",
+            "The rows read 'Part n of N'; a legacy list shows no markers and 'Sentence n of N'",
+            "It matches the approved mockup at 1280 px and 390 px"
+          ],
+          "qa": "In the browser: open the Studio, generate the AC-9 script, and check the three markers (350 ms with no symbol, \u00b6 0.9 s, \u2026 0.8 s) and the 'Part 1 of 4' labels. Open an older generation from History and check that it looks as before. Check the 390 px width.",
+          "check": "normal",
+          "ui": true,
+          "design": "new",
+          "depends_on": [
+            "T13"
+          ]
+        },
+        {
+          "id": "T15",
+          "title": "NarrationPlayer per-segment pauses and the 'Sentence pause' slider",
+          "description": "NarrationPlayer waits each segment's pause_after_ms before the next one, falling back to the generation's pauseMs when it is null. StudioPage relabels the Pause slider 'Sentence pause', defaults it to 350 ms, and sends pause_ms only when the user has moved the slider.",
+          "files": [
+            "frontend/src/components/NarrationPlayer.tsx",
+            "frontend/src/components/NarrationPlayer.test.tsx",
+            "frontend/src/pages/StudioPage.tsx",
+            "frontend/src/pages/StudioPage.test.tsx"
+          ],
+          "acceptance": [
+            "The player test waits 350/900/800 ms between the AC-9 segments, and a legacy generation waits a uniform pauseMs",
+            "The slider reads 'Sentence pause 350 ms'; the create request has no pause_ms unless the slider was moved"
+          ],
+          "qa": "In the browser: the Studio Settings show 'Sentence pause 350 ms'. Generate without touching the slider and check that the request body has no pause_ms (network tab); move the slider to 500 and check that pause_ms 500 is sent. Play the narration and hear a longer gap at the paragraph and the ellipsis.",
+          "check": "normal",
+          "ui": true,
+          "design": "existing",
+          "depends_on": [
+            "T13"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S6",
+      "title": "Voices page Reference panel",
+      "description": "A ready cloned voice card has a Reference panel: the reference text, its length and time range, a play button, a 'Choose start sentence' list with a confirm, and Prepare again. Voices prepared before this change show an outdated hint.",
+      "acceptance": [
+        "AC-15: the card shows the reference text, plays the clip and lists the sentences; choosing one triggers a re-pick; an old voice shows the 'Prepare again' hint"
+      ],
+      "tasks": [
+        {
+          "id": "T16",
+          "title": "ReferencePanel component hosted in VoiceCard, with the outdated hint",
+          "description": "New ReferencePanel: a disclosure with a short quote of ref_text, '15.8 s \u00b7 from 1:10.3 to 1:26.1', play/stop for referenceAudioUrl, a scrollable 'Choose start sentence' list with timestamps and the current sentence marked (choosing one opens the ConfirmDialog 'Use this reference? The voice is prepared again (a few seconds)' and then calls setReferenceStart), and a Prepare again action that calls prepareVoice. VoiceCard hosts the panel for ready cloned voices, shows the existing preparing state, and shows the 'Prepared with an older version \u2014 prepare again for better quality' info line with a button when reference_outdated is set. Its styles use existing tokens only, in their own block in app.css.",
+          "files": [
+            "frontend/src/components/ReferencePanel.tsx",
+            "frontend/src/components/ReferencePanel.test.tsx",
+            "frontend/src/components/VoiceCard.tsx",
+            "frontend/src/components/VoiceCard.test.tsx",
+            "frontend/src/styles/app.css"
+          ],
+          "acceptance": [
+            "ReferencePanel.test: renders the text, length and range; play toggles; picking a sentence and confirming calls setReferenceStart(id, i); cancelling does not",
+            "VoiceCard.test: the outdated hint appears only when reference_outdated is set; stock voices have no panel; preparing voices show the preparing state",
+            "It matches the approved mockup at 1280 px and 390 px and works with the keyboard"
+          ],
+          "qa": "In the browser (devserver, fake engine): on Voices, expand Reference on a ready cloned voice. Check the text, length and range; play the clip; choose sentence 2 and confirm. The card goes to preparing and then ready, and the panel shows the new start. Click Prepare again and check the same cycle. Using a seeded voice whose ref.json has no method, check that the hint appears. Check that stock voices have no panel, and check the 390 px width.",
+          "check": "normal",
+          "ui": true,
+          "design": "new",
+          "depends_on": [
+            "T13"
+          ]
+        }
+      ]
+    }
+  ]
+}
