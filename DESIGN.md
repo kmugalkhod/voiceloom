@@ -191,6 +191,22 @@ cards). The function is `orb()` in the mockup.
   Cancel (initial focus) and a danger action named for what it does.
 - **EmptyState:** an r4 icon tile with an accent icon, a title, one sentence and one action. The inline
   variant is a dashed card.
+- **PauseMarker** (2026-12-10-clone-quality-pacing): a non-interactive `aria-hidden` line between two Studio rows
+  of a script-paced narration, aligned to the text column. Red Hat Mono `--fs-xs` in `--text-3`: an optional symbol in
+  `--text-2` (`¶` paragraph, `…` ellipsis, `?` question; none for sentence, line or clause), the length ("0.9 s",
+  "0.45 s") and a hairline whose width is 0.08 px per ms (dashed `--border-strong`; solid for a paragraph, which also
+  gets 30 px of height instead of 14). No marker after the last row or for legacy narrations. The row before it carries
+  the same fact for screen readers (", then a 0.9 s paragraph pause"). These symbols are typographic text, not icons.
+- **ReferencePanel** (2026-12-10-clone-quality-pacing): a full-width disclosure at the foot of a ready cloned
+  VoiceCard, above a hairline. The toggle reads "Reference" plus the mono summary "15.8 s · 1:10.3–1:26.1". Open, it
+  holds a play/stop IconButton on `--surface-3` (accent when playing, with the equaliser), the reference text as a
+  quote, a mono meta line, then "Choose start sentence" (secondary, small) and "Prepare again" (ghost, small). The
+  sentence picker is an r3 box on `--bg` with a `listbox` of options (mono timestamp, text, tag). Options in the
+  current reference have a `--surface-2` fill; the first has a "Current start" tag; the picked one has an
+  accent-soft fill, an accent-line border and an accent "New start" tag. An inline confirm bar on `--surface-2`
+  follows. Loading uses skeleton lines; a load error is a fail-coloured line with "Try again".
+- **Outdated reference hint:** a full-width r3 note on `--surface-2` with a strong border, an info icon, the text
+  "Prepared with an older version. Prepare again for better quality." and a small secondary "Prepare again".
 - **HistoryTable:**
   - An r4 bordered table with a surface-2 header.
   - Columns: Title (link, accent on hover), Voice (a 20 px orb and the name), Created (mono), Sentences,
