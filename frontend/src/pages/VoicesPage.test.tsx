@@ -164,6 +164,13 @@ describe('VoicesPage', () => {
     expect(await screen.findByRole('region', { name: 'Stock voices' })).toBeInTheDocument()
   })
 
+  it('treats a response that is not a list as a load error instead of crashing', async () => {
+    fetchMock.mockResolvedValue(json({ api: 'ok' }))
+    render(<VoicesPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('The API sent an unexpected response.')
+    expect(screen.getByRole('heading', { name: 'Voices' })).toBeInTheDocument()
+  })
+
   it('removes a deleted voice from My voices', async () => {
     fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
       Promise.resolve(

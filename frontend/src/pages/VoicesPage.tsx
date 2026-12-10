@@ -62,6 +62,7 @@ export function VoicesPage() {
     const ctrl = new AbortController()
     listVoices(ctrl.signal)
       .then((list) => {
+        if (!Array.isArray(list)) throw new ApiError(0, 'bad_response', 'The API sent an unexpected response.')
         setVoices(list)
         setLoadError(null)
       })
@@ -81,7 +82,7 @@ export function VoicesPage() {
     const timer = setInterval(() => {
       listVoices(ctrl.signal)
         .then((list) => {
-          if (!ctrl.signal.aborted) setVoices(list)
+          if (!ctrl.signal.aborted && Array.isArray(list)) setVoices(list)
         })
         .catch(() => {})
     }, VOICES_POLL_MS)
