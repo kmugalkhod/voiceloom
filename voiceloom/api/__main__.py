@@ -24,6 +24,17 @@ def bind_warning(settings: Settings) -> str | None:
     )
 
 
+def uvicorn_options(settings: Settings) -> dict[str, object]:
+    """How uvicorn serves the API. No access log: request lines carry query strings, and History search `q`
+    is the user's own script text."""
+    return {
+        "host": settings.host,
+        "port": settings.port,
+        "log_level": settings.log_level.lower(),
+        "access_log": False,
+    }
+
+
 def build_app(settings: Settings):
     """The FastAPI app on the real backends (SQLite metadata and queue, local blob files)."""
     from voiceloom.api.app import create_app
@@ -49,7 +60,7 @@ def main() -> None:
         log.warning(warning)
     app = build_app(settings)
     log.info("Voiceloom API on http://%s:%s (data in %s)", settings.host, settings.port, settings.data)
-    uvicorn.run(app, host=settings.host, port=settings.port, log_level=settings.log_level.lower())
+    uvicorn.run(app, **uvicorn_options(settings))
 
 
 if __name__ == "__main__":

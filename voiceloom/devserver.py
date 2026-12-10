@@ -9,6 +9,7 @@
 - Runs the same app as `python -m voiceloom.api` (real SQLite store, queue and blob folder) in-process, and
   starts `python -m voiceloom.worker` as a child process with the same environment, stopping it on exit.
 - Warns, like the API, when VOICELOOM_HOST is not loopback.
+- Sets VOICELOOM_DEV_ORIGINS=1, so the Vite dev server's origin (port 5173) passes the origin check.
 """
 
 from __future__ import annotations
@@ -20,14 +21,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from voiceloom.api.__main__ import bind_warning
+from voiceloom.api.__main__ import bind_warning, uvicorn_options
 from voiceloom.api.__main__ import build_app as build_api_app
-from voiceloom.config import Settings
+from voiceloom.config import Settings, dev_data_dir
 
 log = logging.getLogger("voiceloom.devserver")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATA = REPO_ROOT / "data"
+DEFAULT_DATA = dev_data_dir()
 
 
 def dev_env(environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -36,7 +37,8 @@ def dev_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     env.setdefault("VOICELOOM_ENGINES", "fake")
     env.setdefault("VOICELOOM_STOCK_ENGINE", "fake")
     env.setdefault("VOICELOOM_CLONE_ENGINE", "fake")
-    env.setdefault("VOICELOOM_DATA", str(DEFAULT_DATA))
+    env.setdefault("VOICELOOM_DATA", str(dev_data_dir()))
+    env.setdefault("VOICELOOM_DEV_ORIGINS", "1")  # the Vite dev server (port 5173) may call this API
     return env
 
 
@@ -104,7 +106,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, on_sigterm)
     log.info("dev server: http://%s:%s (data in %s)", settings.host, settings.port, settings.data)
     try:
-        uvicorn.run(app, host=settings.host, port=settings.port, log_level=settings.log_level.lower())
+        uvicorn.run(app, **uvicorn_options(settings))
     finally:
         stop_process(worker)
 

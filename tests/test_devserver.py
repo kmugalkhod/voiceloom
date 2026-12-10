@@ -67,6 +67,23 @@ def test_dev_env_defaults_to_fake_engines_and_repo_data():
     assert Path(env["VOICELOOM_DATA"]) == devserver.REPO_ROOT / "data"
 
 
+def test_dev_env_trusts_the_vite_origin_and_uses_the_shared_dev_data_dir():
+    from voiceloom.config import dev_data_dir
+
+    env = devserver.dev_env({})
+    assert env["VOICELOOM_DEV_ORIGINS"] == "1"
+    assert Path(env["VOICELOOM_DATA"]) == dev_data_dir()
+    assert Settings(data=Path("/tmp/x")).dev_origins is False  # start.sh / python -m voiceloom.api: off
+
+
+def test_uvicorn_runs_without_an_access_log(tmp_path):
+    """Access-log lines would carry query strings, and History search `q` is the user's script text."""
+    from voiceloom.api.__main__ import uvicorn_options
+
+    opts = uvicorn_options(Settings(data=tmp_path, port=7999))
+    assert opts["access_log"] is False and opts["port"] == 7999
+
+
 def test_dev_env_keeps_explicit_settings():
     env = devserver.dev_env({"VOICELOOM_ENGINES": "kokoro", "VOICELOOM_DATA": "/tmp/x"})
     assert env["VOICELOOM_ENGINES"] == "kokoro"

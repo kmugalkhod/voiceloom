@@ -94,6 +94,8 @@ class Settings(BaseSettings):
     min_free_gb: float = 2
 
     log_level: str = "INFO"
+    # Dev only: trust the Vite dev server's origin (localhost:5173) on state-changing requests. The devserver sets it.
+    dev_origins: bool = False
     python: str = "3.12"
 
     @property

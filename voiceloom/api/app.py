@@ -35,15 +35,17 @@ DEFAULT_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 STATE_CHANGING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # Endpoints that take multipart uploads instead of JSON: (method, path).
 MULTIPART_ENDPOINTS = frozenset({("POST", "/api/voices")})
-# The Vite dev server proxies /api to us; its pages are a trusted origin too.
+# The Vite dev server proxies /api to us; its pages are a trusted origin only when VOICELOOM_DEV_ORIGINS is on
+# (voiceloom.devserver turns it on; start.sh and `python -m voiceloom.api` leave it off).
 DEV_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
 
 
 class SecurityMiddleware:
     """Origin check on state-changing requests and JSON content-type enforcement (ARCHITECTURE Security)."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, trust_dev_origins: bool = False) -> None:
         self.app = app
+        self.trust_dev_origins = trust_dev_origins
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["method"] not in STATE_CHANGING:
@@ -72,7 +74,7 @@ class SecurityMiddleware:
 
     def _origin_ok(self, origin: str, host: str) -> bool:
         origin = origin.rstrip("/").lower()
-        if origin in DEV_ORIGINS:
+        if self.trust_dev_origins and origin in DEV_ORIGINS:
             return True
         return bool(host) and origin in {f"http://{host.lower()}", f"https://{host.lower()}"}
 
@@ -167,7 +169,7 @@ def create_app(
 
     _install_error_handlers(app)
     # Added last = runs first: the host check precedes the origin and content-type checks.
-    app.add_middleware(SecurityMiddleware)
+    app.add_middleware(SecurityMiddleware, trust_dev_origins=settings.dev_origins)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
 
     @app.get("/api/health", tags=["health"])

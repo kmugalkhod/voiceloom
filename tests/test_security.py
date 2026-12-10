@@ -77,6 +77,14 @@ def test_same_origin_and_no_origin_post_allowed(stub_client):
     assert r.status_code == 200
 
 
+def test_vite_dev_origin_trusted_only_with_the_dev_flag(settings):
+    vite = {"Origin": "http://localhost:5173"}
+    assert make_client(settings).post("/api/_echo", json={"a": 1}, headers=vite).status_code == 403
+    dev = make_client(settings.model_copy(update={"dev_origins": True}))
+    assert dev.post("/api/_echo", json={"a": 1}, headers=vite).status_code == 200
+    assert dev.post("/api/_echo", json={"a": 1}, headers={"Origin": "http://evil.com"}).status_code == 403
+
+
 def test_foreign_origin_get_not_blocked(stub_client):
     assert stub_client.get("/api/health", headers={"Origin": "http://evil.com"}).status_code == 200
 
